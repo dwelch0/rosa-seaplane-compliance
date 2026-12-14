@@ -1,0 +1,21 @@
+- id: DynamoDB.2
+  scope: resource
+  measures: The table has point-in-time recovery enabled.
+- id: DynamoDB.6
+  scope: resource
+  measures: The table has deletion protection enabled.
+- id: RDS.7
+  scope: resource
+  measures: The database cluster has deletion protection enabled.
+- id: RDS.8
+  scope: resource
+  measures: The database instance has deletion protection enabled.
+- id: RDS.11
+  scope: resource
+  measures: Automated backups are enabled with at least the configured retention for a non-replica instance.
+- id: ElastiCache.1
+  scope: resource
+  measures: Automatic snapshots for a Redis OSS cluster meet the configured minimum retention.
+- id: Backup.1
+  scope: resource
+  measures: The recovery point is encrypted at rest.

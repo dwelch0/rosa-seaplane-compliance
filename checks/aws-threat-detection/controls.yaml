@@ -1,0 +1,15 @@
+- id: GuardDuty.1
+  scope: account
+  measures: GuardDuty is enabled in the assessed account and region.
+- id: GuardDuty.5
+  scope: account
+  measures: GuardDuty has EKS audit log monitoring enabled.
+- id: Inspector.1
+  scope: account
+  measures: Inspector has EC2 scanning enabled.
+- id: Inspector.2
+  scope: account
+  measures: Inspector has ECR scanning enabled.
+- id: Inspector.4
+  scope: account
+  measures: Inspector has Lambda standard scanning enabled.

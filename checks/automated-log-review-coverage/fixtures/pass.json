@@ -1,0 +1,45 @@
+{
+  "check": "automated-log-review-coverage",
+  "target": "example",
+  "collected_at": "2026-12-02T05:30:00Z",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "other_rules": 1,
+      "routes": [
+        {
+          "name": "example",
+          "enabled": true,
+          "matched_sources": [
+            "guardduty",
+            "security-hub"
+          ],
+          "filtered_sources": [],
+          "targets": [
+            "example-target"
+          ]
+        }
+      ],
+      "alarms": [
+        {
+          "name": "example",
+          "enabled": true,
+          "state": "ok",
+          "state_since": "2026-12-01T05:30:00Z",
+          "alarm_actions": [
+            "example-target"
+          ]
+        }
+      ]
+    }
+  ],
+  "topics": [],
+  "expected": {
+    "finding_sources": [
+      "guardduty",
+      "security-hub"
+    ],
+    "finding_min_severity": "high",
+    "insufficient_data_hours": 24
+  }
+}

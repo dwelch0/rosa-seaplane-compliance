@@ -30,18 +30,364 @@ accounts:
     snapshot-path: control_account_id
   regional:
     snapshot-path: "{region}.rc_account_id"
-    log-query-groups:
-      us-east-1:
-        - /aws/eks/regional/cluster
-        - /aws/api-gateway/regional/prod/access
-        - /aws/api-gateway/regional-rhobs/prod/access
   management-mc01:
     snapshot-path: "{region}.mc_account_ids.mc01"
-    log-query-groups:
-      us-east-1:
-        - /aws/eks/mc01/cluster
   management-mc02:
     snapshot-path: "{region}.mc_account_ids.mc02"
+
+# Cluster audit and gateway access-log sources in the assessment boundary.
+clusters:
+  - name: regional
+    account: regional
+    region: us-east-1
+    audit-log-group: /aws/eks/regional/cluster
+  - name: mc01
+    account: management-mc01
+    region: us-east-1
+    audit-log-group: /aws/eks/mc01/cluster
+gateways:
+  - name: regional-api
+    account: regional
+    region: us-east-1
+    stage: prod
+    access-log-group: /aws/api-gateway/regional/prod/access
+    authentication: aws-iam
+    cluster-deletion-route: /api/v0/clusters/{id}
+  - name: regional-rhobs
+    account: regional
+    region: us-east-1
+    stage: prod
+    access-log-group: /aws/api-gateway/regional-rhobs/prod/access
+    authentication: aws-iam
+    telemetry-write-routes: [/api/v1/receive, /loki/api/v1/push]
+    telemetry-tenant-header: X-Scope-OrgID
+trail-log-groups:
+  - account: regional
+    region: us-east-1
+    log-group: /aws/cloudtrail/regional
+metrics:
+  account: regional
+  clusters: [regional, mc01]
+api-audit:
+  cluster: regional
+  namespace: platform-api
+  container: platform-api
+  correlation-seconds: 120
+github:
+  prow-labeler-login: openshift-ci[bot]
+  prow-config-repository: openshift/release
+  prow-config-directory: core-services/prow/02_config
+  dependency-bots: [dependabot, red-hat-konflux-kflux-prd-rh02]
+  automation-authors: [dependabot, red-hat-konflux-kflux-prd-rh02, redhat-chai-bot]
+  merge-gate-context: tide
+  required-contexts:
+    openshift-online/rosa-seaplane: [ci/prow/check-rendered-files, ci/prow/helm-lint, ci/prow/terraform-validate]
+# Public registries and the source of the deployment-specific mirror account.
+approved-registries:
+  hosts: [quay.io, registry.redhat.io, registry.access.redhat.com, public.ecr.aws]
+  ecr-account-parameter: /infra/image-registry/account_id
+  ecr-account-file: infra/accounts/shared/accounts.json
+
+# From the worker pin and the EC2NodeClass name selector in the platform source.
+node-images:
+  repository: openshift-online/rosa-seaplane
+  configuration: config/defaults.yaml
+  pin-key: worker_node_ami.id
+  owners:
+    amazon: [bottlerocket-aws-k8s-1.34-fips-x86_64-*]
+
+image-pins:
+  - path: argocd/config/regional-cluster/seaplane-api/values.yaml
+    key: seaplane-api.app.image.tag
+    source-repository: openshift-online/rosa-seaplane-api
+    build-app: red-hat-konflux-kflux-prd-rh02
+    build-context: '^Konflux kflux-prd-rh02 / rosa-seaplane-api-on-push$'
+    contract-context: '^Red Hat Konflux / rosa-seaplane-api-main-enterprise-contract / rosa-seaplane-api$'
+  - path: argocd/config/regional-cluster/seaplane-operator/values.yaml
+    key: seaplane-operator.image.tag
+    source-repository: openshift-online/rosa-seaplane-api
+    build-app: red-hat-konflux-kflux-prd-rh02
+    build-context: '^Konflux kflux-prd-rh02 / rosa-seaplane-operator-on-push$'
+    contract-context: '^Red Hat Konflux / rosa-seaplane-operator-main-enterprise-contract / rosa-seaplane-operator$'
+  - path: argocd/config/management-cluster/kube-applier/values.yaml
+    key: kube-applier.kubeApplier.image.tag
+    source-repository: openshift-online/rosa-seaplane-kube-applier
+    build-app: red-hat-konflux-kflux-prd-rh02
+    build-context: '^Konflux kflux-prd-rh02 / rosa-seaplane-kube-applier-on-push$'
+    contract-context: '^Red Hat Konflux / rosa-seaplane-kube-applier-main-enterprise-contract / rosa-seaplane-kube-applier$'
+  - path: config/defaults.yaml
+    key: regional_cluster.zoa_lambda_image_tag
+    source-repository: openshift-online/rosa-seaplane-zoa
+    build-app: red-hat-konflux-kflux-prd-rh02
+    build-context: '^Konflux kflux-prd-rh02 / zoa-lambda-on-push$'
+    contract-context: '^Red Hat Konflux / rosa-seaplane-zoa-lambda-main-enterprise-contract / rosa-seaplane-zoa-lambda$'
+  - path: config/defaults.yaml
+    key: regional_cluster.zoa_runner_image_tag
+    source-repository: openshift-online/rosa-seaplane-zoa
+    build-app: red-hat-konflux-kflux-prd-rh02
+    build-context: '^Konflux kflux-prd-rh02 / zoa-runner-on-push$'
+    contract-context: '^Red Hat Konflux / rosa-seaplane-zoa-runner-main-enterprise-contract / rosa-seaplane-zoa-runner$'
+  - path: config/defaults.yaml
+    key: regional_cluster.zoa_boundary_image_tag
+    source-repository: openshift-online/rosa-seaplane-zoa
+    build-app: red-hat-konflux-kflux-prd-rh02
+    build-context: '^Konflux kflux-prd-rh02 / zoa-boundary-on-push$'
+    contract-context: '^Red Hat Konflux / rosa-seaplane-zoa-boundary-main-enterprise-contract / rosa-seaplane-zoa-boundary$'
+
+procedures:
+  - path: terraform/modules/eks-cluster/hcp-slots.tf
+    runbooks: [docs/hostedcluster-teardown.md]
+  - path: argocd/config/management-cluster/hcp-slots/**
+    runbooks: [docs/hostedcluster-teardown.md]
+  - path: config/templates/pipeline-management-cluster-inputs/**
+    runbooks: [docs/design/codepipeline-cluster-lifecycle.md, docs/hostedcluster-teardown.md]
+
+thresholds:
+  privileged-session-seconds: 3600
+  deployment-lag-minutes: 120
+  app-unhealthy-minutes: 30
+  dependency-pr-max-weekdays: 2
+  insight-warning-days: 30
+  insight-max-age-hours: 48
+  best-practices-fail-severities: [CRITICAL, HIGH]
+  # Provisional operational defaults for review.
+  leftover-grace-hours: 24
+  node-max-age-days: 21
+  teardown-max-hours: 24
+  missed-run-days: 3
+  network-probe-max-gap-seconds: 120
+  alarm-insufficient-data-hours: 24
+  # Findings at or above this severity must reach a confirmed receiver.
+  finding-route-min-severity: high
+  finding-deadline-days: {violation: 7, incomplete: 3}
+  exploitability-epss-threshold: 0.1
+  vulnerability-days:
+    critical: {internet-exploitable: 2, exploitable: 4, not-exploitable: 16}
+    high: {internet-exploitable: 4, exploitable: 8, not-exploitable: 64}
+    medium: {internet-exploitable: 16, exploitable: 32, not-exploitable: 128}
+    low: {internet-exploitable: 48, exploitable: 128, not-exploitable: 192}
+boundary:
+  inventory-account: central
+manifest-roots:
+  openshift-online/rosa-seaplane:
+    - argocd/config/shared/*
+    - argocd/config/regional-cluster/*
+    - argocd/config/management-cluster/*
+# Shared charts render once per cluster type with its own deployment values.
+manifests:
+  - name: argocd
+    repository: &manifest-repo openshift-online/rosa-seaplane
+    chart: argocd/config/shared/argocd
+    namespace: argocd
+    ui: argocd
+    values: &regional-cluster-values [deploy/stage/us-east-1/argocd-values-regional-cluster.yaml]
+    values-inline: &regional-cluster-inline
+      global: {cluster_name: regional, cluster_type: regional-cluster, environment: stage, aws_region: us-east-1}
+  - name: cert-manager
+    repository: *manifest-repo
+    chart: argocd/config/shared/cert-manager
+    namespace: cert-manager
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: eks-nodepool
+    repository: *manifest-repo
+    chart: argocd/config/shared/eks-nodepool
+    namespace: eks-nodepool
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: external-secrets
+    repository: *manifest-repo
+    chart: argocd/config/shared/external-secrets
+    namespace: external-secrets
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: karpenter
+    repository: *manifest-repo
+    chart: argocd/config/shared/karpenter
+    namespace: karpenter
+    values: *regional-cluster-values
+    values-inline:
+      <<: *regional-cluster-inline
+      karpenter: {settings: {clusterName: regional, interruptionQueue: regional-karpenter}}
+  - name: storageclass
+    repository: *manifest-repo
+    chart: argocd/config/shared/storageclass
+    namespace: storageclass
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: vector
+    repository: *manifest-repo
+    chart: argocd/config/shared/vector
+    namespace: vector
+    values: [argocd/config/shared/vector/values-regional-cluster.yaml, deploy/stage/us-east-1/argocd-values-regional-cluster.yaml]
+    values-inline: *regional-cluster-inline
+  - name: alerting-rules
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/alerting-rules
+    namespace: alerting-rules
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: aws-load-balancer-controller
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/aws-load-balancer-controller
+    namespace: aws-load-balancer-controller
+    values: *regional-cluster-values
+    values-inline:
+      <<: *regional-cluster-inline
+      aws-load-balancer-controller: {clusterName: regional}
+  - name: cloudwatch-exporter
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/cloudwatch-exporter
+    namespace: cloudwatch-exporter
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: external-secrets-config
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/external-secrets-config
+    namespace: external-secrets-config
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: grafana
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/grafana
+    namespace: grafana
+    ui: grafana
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: loki
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/loki
+    namespace: loki
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: monitoring
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/monitoring
+    namespace: monitoring
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: seaplane-api
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/seaplane-api
+    namespace: platform-api
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: seaplane-operator
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/seaplane-operator
+    namespace: seaplane
+    values: *regional-cluster-values
+    values-inline:
+      <<: *regional-cluster-inline
+      seaplane-operator: {awsRegion: us-east-1}
+  - name: thanos
+    repository: *manifest-repo
+    chart: argocd/config/regional-cluster/thanos
+    namespace: thanos
+    values: *regional-cluster-values
+    values-inline: *regional-cluster-inline
+  - name: argocd
+    repository: *manifest-repo
+    chart: argocd/config/shared/argocd
+    namespace: argocd
+    ui: argocd
+    values: &management-cluster-values [deploy/stage/us-east-1/argocd-values-management-cluster.yaml]
+    values-inline: &management-cluster-inline
+      global: {cluster_name: mc01, cluster_type: management-cluster, environment: stage, aws_region: us-east-1}
+  - name: cert-manager
+    repository: *manifest-repo
+    chart: argocd/config/shared/cert-manager
+    namespace: cert-manager
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: eks-nodepool
+    repository: *manifest-repo
+    chart: argocd/config/shared/eks-nodepool
+    namespace: eks-nodepool
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: external-secrets
+    repository: *manifest-repo
+    chart: argocd/config/shared/external-secrets
+    namespace: external-secrets
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: karpenter
+    repository: *manifest-repo
+    chart: argocd/config/shared/karpenter
+    namespace: karpenter
+    values: *management-cluster-values
+    values-inline:
+      <<: *management-cluster-inline
+      karpenter: {settings: {clusterName: mc01, interruptionQueue: mc01-karpenter}}
+  - name: storageclass
+    repository: *manifest-repo
+    chart: argocd/config/shared/storageclass
+    namespace: storageclass
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: vector
+    repository: *manifest-repo
+    chart: argocd/config/shared/vector
+    namespace: vector
+    values: [argocd/config/shared/vector/values-management-cluster.yaml, deploy/stage/us-east-1/argocd-values-management-cluster.yaml]
+    values-inline: *management-cluster-inline
+  - name: cloudwatch-exporter
+    repository: *manifest-repo
+    chart: argocd/config/management-cluster/cloudwatch-exporter
+    namespace: cloudwatch-exporter
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: ecr-creds-sync
+    repository: *manifest-repo
+    chart: argocd/config/management-cluster/ecr-creds-sync
+    namespace: ecr-creds-sync
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: external-secrets-config
+    repository: *manifest-repo
+    chart: argocd/config/management-cluster/external-secrets-config
+    namespace: external-secrets-config
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: hcp-slots
+    repository: *manifest-repo
+    chart: argocd/config/management-cluster/hcp-slots
+    namespace: hcp-slots
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: hypershift
+    repository: *manifest-repo
+    chart: argocd/config/management-cluster/hypershift
+    namespace: hypershift
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: kube-applier
+    repository: *manifest-repo
+    chart: argocd/config/management-cluster/kube-applier
+    namespace: kube-applier
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+  - name: monitoring
+    repository: *manifest-repo
+    chart: argocd/config/management-cluster/monitoring
+    namespace: monitoring
+    values: *management-cluster-values
+    values-inline: *management-cluster-inline
+rate-limit:
+  account: regional
+  gateway: regional-rhobs
+  cluster: regional
+  namespace: platform-api
+  service: platform-api
+  group: ratelimit
+  rules: [RateLimitFailOpenActive, RateLimitHighDenialRatio, RateLimitPodHighDenialRatio]
+  alert: RateLimitFailOpenActive
+  enabled-metric: ratelimit_middleware_enabled
+  running-pods-selector:
+    metric: kube_pod_status_phase
+    labels: {phase: Running}
+    pod-name-prefix: platform-api-
 
 # How changes reach this environment: the deployment pipelines that apply the default
 # branch of `repository` (the platform repo). Names only, no IDs. Each pipeline is named
@@ -50,27 +396,13 @@ accounts:
 # control account, "central"); the cluster ids come from the environment's
 # deploy/stage/<region>/pipeline-provisioner-inputs/ files.
 #   branch: null means the repository's default branch.
-#   allowed-lag-minutes: how long a merged change may wait before it counts as not
-#     deployed. Merges were observed deploying in about 5 minutes; 120 leaves room for a
-#     failed run to be re-run by a person without the check flagging it at once.
 deployment:
   repository: openshift-online/rosa-seaplane
   branch: null
-  allowed-lag-minutes: 120
   pipelines:
     - name: regional-pipeline
       account: central
+      region: us-east-1
     - name: mc01-pipeline
       account: central
-  # The state of the deployed workloads (their sync and health), read through the platform's
-  # metrics API in `account`; taken from documented facts only: the same gateway module and cluster names, not verified live because the read-only role is not applied in stage. The metrics carry a `cluster` label equal to the
-  # cluster id set by the platform's monitoring values, so `clusters` are those ids. A
-  # workload is judged unhealthy only if it stays so for the whole `lookback-minutes`
-  # (a rollout that is still settling is tolerated); metrics older than `freshness-seconds`
-  # are not trusted. Names only, no IDs.
-  health:
-    account: regional
-    clusters: [regional, mc01]
-    lookback-minutes: 30
-    freshness-seconds: 300
-    step-seconds: 60
+      region: us-east-1

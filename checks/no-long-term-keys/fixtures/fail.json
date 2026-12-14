@@ -1,66 +1,25 @@
 {
   "check": "no-long-term-keys",
-  "target": "regional",
-  "target_type": "aws-account",
-  "collection": {
-    "complete": true,
-    "source": "iam-credential-report",
-    "principals_observed": 3,
-    "generated_at": "2026-10-01T00:00:00Z"
+  "target": "example",
+  "collected_at": "2026-10-01T04:05:06Z",
+  "generated_at": "2026-10-01T01:00:00Z",
+  "root": {
+    "access_key_present": true,
+    "active_access_keys": 0,
+    "console_password": false
   },
-  "principals": [
+  "users": [
     {
-      "principal_type": "root",
-      "name": "<root_account>",
-      "console_password_enabled": true,
-      "access_key_present": true,
-      "credentials": [
-        {
-          "credential_type": "access-key",
-          "long_term": true,
-          "active": false
-        },
-        {
-          "credential_type": "access-key",
-          "long_term": true,
-          "active": false
-        }
-      ]
-    },
-    {
-      "principal_type": "iam-user",
-      "name": "example-automation",
-      "console_password_enabled": false,
-      "credentials": [
-        {
-          "credential_type": "access-key",
-          "long_term": true,
-          "active": true
-        },
-        {
-          "credential_type": "access-key",
-          "long_term": true,
-          "active": false
-        }
-      ]
-    },
-    {
-      "principal_type": "iam-user",
-      "name": "example-worker",
-      "console_password_enabled": true,
-      "credentials": [
-        {
-          "credential_type": "access-key",
-          "long_term": true,
-          "active": true
-        },
-        {
-          "credential_type": "access-key",
-          "long_term": true,
-          "active": true
-        }
-      ]
+      "name": "example-user",
+      "active_access_keys": 1,
+      "console_password": true
     }
   ],
-  "collected_at": "2026-10-01T00:00:00Z"
+  "expected": {
+    "key_exceptions": [],
+    "provenance": {
+      "local": true,
+      "file": "exceptions.yaml"
+    }
+  }
 }

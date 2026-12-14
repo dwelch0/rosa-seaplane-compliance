@@ -15,4 +15,4 @@ make test
 
 For live collection, keep sibling checkouts at `../rosa-seaplane` and `../rosa-seaplane-internal`. Set a read-only `GITHUB_TOKEN` and obtain a Kerberos ticket with `kinit`. See [credentials](docs/credentials.md).
 
-For `iac-policy-evaluation`, also put Helm and `kubectl` on the path. The collector renders vendored charts with `helm template` and local manifest operands with `kubectl kustomize`. Terraform files use Conftest's HCL parser.
+For `workload-manifest-policy`, put Helm on the path. The collector renders the declared vendored charts with `helm template`. Dependency inventory uses Conftest's HCL parser for Terraform provider declarations.

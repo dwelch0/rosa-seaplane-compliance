@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Read configured and observed images for containers on running pods."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.registry_account import registry_account
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.kube_metrics import Snapshot, cluster_metrics
+from collectors.runtime import CollectionError, envelope, run
+from tool import environment
+
+
+def pod_key(labels):
+    return labels["namespace"], labels["pod"], labels["uid"]
+
+
+def running_pods(snapshot, incomplete):
+    rows = snapshot.rows("kube_pod_status_phase", incomplete, ',phase="Running"')
+    if not rows:
+        incomplete.append("no pod phase inventory was available")
+    states = {}
+    for row in rows:
+        states.setdefault(pod_key(row["metric"]), set()).add({"0": False, "1": True}[row["value"][1]])
+    if any(len(values) > 1 for values in states.values()):
+        incomplete.append("pod phase observations disagree")
+    return {pod for pod, values in states.items() if True in values}
+
+
+def inventory(snapshot, running, incomplete):
+    containers, excluded = {}, set()
+    for kind, metric in (("app", "kube_pod_container_info"), ("init", "kube_pod_init_container_info")):
+        for row in snapshot.rows(metric, incomplete):
+            labels = row["metric"]
+            pod = pod_key(labels)
+            identity = (kind, *pod, labels["container"])
+            if pod not in running:
+                excluded.add(identity)
+                continue
+            images = tuple(labels.get(key, "").strip() for key in ("image_spec", "image", "image_id"))
+            containers.setdefault(identity, set()).add(images)
+
+    grouped, with_app = {}, set()
+    for (kind, namespace, pod, uid, name), observations in containers.items():
+        if kind == "app":
+            with_app.add((namespace, pod, uid))
+        if len(observations) > 1:
+            incomplete.append(f"{namespace}/{pod}/{name} ({kind}) has conflicting image observations")
+        if any(not all(images) for images in observations):
+            incomplete.append(f"{namespace}/{pod}/{name} ({kind}) is missing a declared image, observed image or image ID")
+        for images in observations:
+            grouped.setdefault((kind, *images), []).append({"namespace": namespace, "pod": pod, "uid": uid, "name": name})
+
+    for namespace, pod, _uid in sorted(running - with_app):
+        incomplete.append(f"running pod {namespace}/{pod} has no app container observations")
+    images = [
+        {"kind": kind, "reference": reference, "image": image, "image_id": image_id, "count": len(locations),
+         "containers": sorted(locations, key=lambda row: (row["namespace"], row["pod"], row["uid"], row["name"]))}
+        for (kind, reference, image, image_id), locations in sorted(grouped.items())
+    ]
+    return images, len(excluded)
+
+
+def collect(target, aws=None, gh=None, client=None, config=None):
+    config = environment.load() if config is None else config
+    region, account = os.environ["RSC_REGION"], os.environ["RSC_ACCOUNT"]
+    settings = config["approved-registries"]
+    if not settings:
+        raise CollectionError("no image registry expectations are configured")
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    snapshot = Snapshot(cluster_metrics(config, target) if client is None else client, target)
+    register = read_register(Gh() if gh is None else gh, config["records"], "exceptions",
+                             environment=config["name"], account=account, region=region)
+    exceptions = [{key: entry[key] for key in ("id", "subject", "expires")}
+                  for entry in register["entries"] if entry["kind"] == "running-image"]
+    account_id, source = registry_account(aws, settings, region)
+    incomplete = []
+    private_host = f"{account_id}.dkr.ecr.{region}.amazonaws.com" if account_id else None
+    if private_host is None:
+        incomplete.append(f"private registry account is unresolved (parameter: {source['parameter']}, "
+                          f"deployment file: {source['deployment_file']})")
+    pods = running_pods(snapshot, incomplete)
+    images, excluded = inventory(snapshot, pods, incomplete)
+    return envelope(target, images=images, excluded_containers=excluded, incomplete=incomplete,
+                    expected={"registry_hosts": settings["hosts"], "private_registry": {"host": private_host, "region": region},
+                              "exceptions": exceptions, "provenance": {
+                                  "exceptions": register["provenance"], "private_registry": source,
+                              }})
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

@@ -1,0 +1,14 @@
+{
+  "check": "aws-compute-baseline",
+  "target": "example",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "regions": [{
+    "region": "us-west-2",
+    "controls": [{
+      "id": "EC2.8", "scope": "resource", "enabled": true,
+      "title": "Instance metadata version", "severity": "HIGH",
+      "findings": [{"resource": "arn:aws:ec2:us-west-2:example:instance/example-resource", "status": "FAILED", "updated_at": "2026-01-02T03:04:00.110Z"}]
+    }]
+  }],
+  "expected": {"exceptions": [], "provenance": {"local": true, "file": "exceptions.yaml"}}
+}

@@ -1,0 +1,15 @@
+- id: KMS.3
+  scope: resource
+  measures: A customer-managed KMS key is not scheduled for deletion.
+- id: KMS.4
+  scope: resource
+  measures: Rotation is enabled for eligible KMS keys. Keys with imported material are excluded.
+- id: ACM.1
+  scope: resource
+  measures: ACM-issued and imported certificates are renewed within the configured lead time.
+- id: ACM.2
+  scope: resource
+  measures: ACM RSA certificates use keys of at least 2048 bits.
+- id: SecretsManager.2
+  scope: resource
+  measures: A secret configured for automatic rotation rotates successfully on schedule.

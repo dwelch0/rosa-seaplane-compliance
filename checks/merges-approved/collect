@@ -1,114 +1,110 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+"""Collect first-parent commits and approval facts for one assessed branch."""
+import json
+import os
+import sys
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import quote
 
-CHECK_DIR="${RSC_ROOT}/checks/${RSC_CHECK}"
-source "${RSC_ROOT}/collectors/github/repository.sh"
-: "${GITHUB_TOKEN:?set GITHUB_TOKEN for read access}"
-AUTOMATION_CONFIG="${RSC_AUTOMATION_CONFIG:-${CHECK_DIR}/automation.yaml}"
-day="$(python3 "${RSC_ROOT}/lib/day_window.py")"
-DAY_DATE="$(jq -r .covers_date <<<"${day}")"
-DAY_START="$(jq -r .start <<<"${day}")"
-DAY_END="$(jq -r .end <<<"${day}")"
+import yaml
+from jsonschema import ValidationError, validate
 
-collect_repo() {
-  local repo="$1" out="$2" base_ref raw tide automation required
-  base_ref="$(rsc_default_branch "${repo}")" || return 1
-  tide="$(rsc_tide_gate "${repo}" "${base_ref}")" || return 1
-  automation="$(python3 "${CHECK_DIR}/automation_config.py" "${AUTOMATION_CONFIG}")" || return 1
-  required="$(rsc_required_checks "${repo}" "${base_ref}")" || return 1
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-  raw="$(rsc_merged_pulls "${repo}" "${base_ref}" "${DAY_START}" "${DAY_END}")" || return 1
-  jq --arg check_id "${RSC_CHECK}" --arg repo "${repo}" --arg base_ref "${base_ref}" \
-    --arg day "${DAY_DATE}" --arg day_start "${DAY_START}" --arg day_end "${DAY_END}" \
-    --argjson required "${required}" \
-    --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --argjson tide "${tide}" --argjson automation "${automation}" '
-    def base: sub("\\[bot\\]$"; "");
-    # Result of one status context or check run.
-    def result_of:
-      if .__typename == "StatusContext" then
-        (if .state == "SUCCESS" then "success"
-         elif (.state == "FAILURE" or .state == "ERROR") then "failure"
-         else "pending" end)
-      elif .status != "COMPLETED" then "pending"
-      elif .conclusion == "SUCCESS" then "success"
-      elif (.conclusion == "NEUTRAL" or .conclusion == "SKIPPED") then "neutral"
-      else "failure" end;
-    def severity: {"failure": 3, "pending": 2, "neutral": 1, "success": 0};
-    # A person: not a GitHub Bot and not one of our allowlisted automation identities.
-    def human($a): $a != null and $a.login != null and ($a.__typename != "Bot")
-      and (($automation.change_authors | index($a.login | base)) == null);
-    # Final state per commenter and command: the last of /x or /x cancel wins.
-    def commanders($author; $merged_at):
-      [ ((.comments.nodes | map({author, body, at: .createdAt}))
-         + (.reviews.nodes | map({author, body, at: .submittedAt})))
-        | sort_by(.at)[] | select(human(.author) and .at <= $merged_at)
-        | .author.login as $login
-        | .body | split("\n")[] | gsub("\r"; "")
-        | capture("^/(?<cmd>lgtm|approve)(?<cancel> cancel)?[ \t]*$") | {login: $login, cmd, cancel: (.cancel != null and .cancel != "")} ]
-      | group_by([.login, .cmd]) | map(last | select(.cancel | not) | .login)
-      | unique | map(select(. != $author));
-    .runs_readable as $runs_readable | .pulls | {
-      check: $check_id, target: $repo,
-      collected_at: $generated_at,
-      repository: $repo,
-      base_ref: $base_ref,
-      covers_date: $day,
-      window: {start: $day_start, end: $day_end},
-      branch_protected: $required.protected,
-      check_runs_readable: $runs_readable,
-      required_contexts: $required.contexts,
-      summary: null,
-      pull_requests: [
-        .[]
-        | select(.mergedAt >= $day_start and .mergedAt < $day_end)
-        | (.author.login) as $author
-        | ([.labels.nodes[].name]) as $labels
-        | ([.latestOpinionatedReviews.nodes[]
-            | select(.state == "APPROVED" and human(.author) and .author.login != $author)
-            | .author.login]) as $reviewers
-        | (($labels | index("lgtm")) != null and ($labels | index("approved")) != null) as $labelled
-        | (.commits.nodes[0].commit.statusCheckRollup // null) as $roll
-        | ([($roll.contexts.nodes // [])[] | {name: (.context // .name), result: result_of}]) as $ctx
-        | ([$required.contexts[] | . as $c
-            | ([$ctx[] | select(.name == $c) | .result]) as $rs
-            | {context: $c,
-               result: (if ($rs | length) == 0 then (if $runs_readable then "missing" else "unknown" end)
-                        else ($rs | max_by(severity[.])) end)}]) as $rc
-        | (.allCommits.nodes) as $commits
-        | {
-            author_allowlisted: (($automation.change_authors | index($author | base)) != null),
-            gate_defined: (($tide.author_queries | index($author | base)) != null),
-            gate_labels_present: $labelled,
-            merged_by_merge_automation: ((.mergedBy.login // "" | base) as $m | ($automation.merge_automation | index($m)) != null),
-            all_commits_by_author: (($commits | length) > 0 and .allCommits.totalCount == ($commits | length)
-              and all($commits[]; (.commit.author.user.login // "" | base) == ($author | base) and .commit.signature.isValid == true))
-          } as $auto
-        | (if ($labels | index("lgtm")) != null and ($labels | index("approved")) != null
-           then commanders($author; .mergedAt) else [] end) as $prow
-        | {
-            number: .number,
-            merged_at: .mergedAt,
-            author: $author,
-            author_is_bot: (.author.__typename == "Bot"),
-            automated_change: $auto,
-            merged_by: .mergedBy.login,
-            approved_by: ($reviewers + $prow | unique),
-            approval_sources: ([(if ($reviewers | length) > 0 then "github-review" else empty end),
-                                (if ($prow | length) > 0 then "prow" else empty end)]),
-            history_truncated: (.comments.pageInfo.hasNextPage or .reviews.pageInfo.hasNextPage),
-            required_checks: $rc,
-            checks_complete: ((($roll.contexts.pageInfo.hasNextPage // false) | not)
-                              and ($rc | all(.[]; .result != "unknown"))),
-            # Debugging only: the overall rollup is NOT judged.
-            status_check_state: ($roll.state // "NONE")
-          }
-      ]
-    }
-    | .summary = {merged: (.pull_requests | length),
-                  automation_exempt: ([.pull_requests[] | select(.automated_change | all(.[]; . == true))] | length),
-                  exemption_approved: $automation.exemption_approved}
-  ' <<<"${raw}" >"${out}" || return 1
-}
+from collectors.github import github
+from collectors.github.commits import Gh, GhError
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for, parse_time
+from tool import environment
 
-collect_repo "$1" "${RSC_OUT}"
+AUTOMATION_SCHEMA = json.loads(Path(__file__).with_name("automation.schema.json").read_text())
+
+
+def bot_name(login):
+    return login.casefold().removesuffix("[bot]")
+
+
+def automation(config):
+    data = yaml.safe_load(Path(__file__).with_name("automation.yaml").read_text())
+    try:
+        validate(data, AUTOMATION_SCHEMA)
+    except ValidationError as error:
+        raise CollectionError(f"invalid automation approval schema at {error.json_path}") from None
+    configured = {bot_name(login) for login in config["automation-authors"]}
+    seen, approved = set(), set()
+    for row in data["change-authors"]:
+        name, approvers = bot_name(row["login"]), row["approved-by"]
+        if name in seen:
+            raise CollectionError("duplicate automation approval record")
+        seen.add(name)
+        if name in configured and approvers:
+            approved.add(name)
+    return {"exemption_approved": bool(approved), "bots": sorted(approved), "known_bots": sorted(configured | seen)}
+
+
+def review_facts(reviews, merged_at, can_push):
+    latest = {}
+    for row in reviews:
+        when, reviewer, state = row.get("submitted_at"), row["user"], row["state"]
+        if (when and reviewer and parse_time(when) < merged_at
+                and state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}):
+            login = reviewer["login"].casefold()
+            if login not in latest or parse_time(when) >= parse_time(latest[login]["submitted_at"]):
+                latest[login] = row
+    return [{"reviewer": bot_name(login), "state": row["state"].lower(), "commit": row.get("commit_id"),
+             "human": row["user"]["type"] == "User",
+             "could_push": can_push(login)} for login, row in sorted(latest.items())]
+
+
+def collect(target, gh=None, config=None):
+    gh = gh if gh is not None else Gh()
+    config = environment.load()["github"] if config is None else config
+    window = day_for(os.environ["RSC_DATE"])
+    branch = github.assessed_branch(gh, target)
+    direct, merged, incomplete = github.first_parent_changes(gh, target, branch, window["start"], window["end"])
+    contexts = github.required_contexts(gh, target, branch) if merged or direct else []
+    pulls = []
+
+    @lru_cache(maxsize=None)
+    def can_push(login):
+        user = quote(login, safe="")
+        response = gh.api(f"repos/{target}/collaborators/{user}/permission")
+        return response["permission"] in {"admin", "maintain", "write"}
+
+    for pull in merged:
+        number, merged_at = pull["number"], parse_time(pull["merged_at"])
+        if not pull["user"]:
+            raise CollectionError(f"merged PR #{number} has no readable author")
+        author = pull["user"]["login"].casefold()
+        reviewers, labels = [], {}
+        reviews, approvals_complete = [], True
+        try:
+            rows = list(github.pages(gh, f"repos/{target}/pulls/{number}/reviews"))
+            reviews = review_facts(rows, merged_at, can_push)
+            reviewers, labels = github.prow_approval_facts(gh, target, number, merged_at, reviews=rows)
+        except github.HistoryLimit:
+            incomplete.append(f"approval history for PR #{number} exceeded the page limit")
+            approvals_complete = False
+        head, statuses, statuses_readable = pull["head"]["sha"], [], True
+        if contexts:
+            try:
+                observed = github.statuses_at(gh, target, head, merged_at)
+                statuses = [{"context": name, "state": observed[name]} for name in contexts if name in observed]
+            except (GhError, github.HistoryLimit):
+                incomplete.append(f"could not read complete merge-time statuses for PR #{number}")
+                statuses_readable = False
+        pulls.append({"number": number, "author": bot_name(author), "head": head, "merged_at": pull["merged_at"],
+                      "merged_by": (pull["merged_by"] or {}).get("login", ""),
+                      "reviews": reviews, "approvals_complete": approvals_complete,
+                      "label_approval": {"reviewers": [bot_name(login) for login in reviewers],
+                                         "review_labeler": labels.get("lgtm", ""),
+                                         "approval_labeler": labels.get("approved", "")},
+                      "statuses": statuses, "statuses_readable": statuses_readable})
+    expected = {"automation": automation(config), "labeler": config["prow-labeler-login"].casefold()}
+    return envelope(target, branch=branch, direct_pushes=direct, pull_requests=pulls,
+                    required_contexts=contexts, expected=expected, incomplete=incomplete)
+
+
+if __name__ == "__main__":
+    run(collect)

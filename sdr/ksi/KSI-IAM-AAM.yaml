@@ -1,0 +1,16 @@
+id: KSI-IAM-AAM
+owner: platform-team
+reviewed: false
+measures: >-
+  The management-write check reviews successful AWS identity creation and permission changes against
+  the exact actor and event approvals.
+automation: >-
+  Each daily run reads regional CloudTrail evidence for the completed UTC day and the scoped cloud
+  automation register.
+validation: >-
+  Tests exercise unexpected actors, unapproved sensitive changes and incomplete collection.
+  Integration verification uses the recorded event and approval fields for follow-up.
+gaps:
+- AWS management writes cover scoped actions.
+- Human access rosters, approval of individual operator actions, and Kubernetes object changes need
+  separate evidence.

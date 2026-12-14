@@ -1,30 +1,9 @@
-"""Find the regional metrics gateway and read its signing credentials."""
+"""Read declared gateway configuration and metrics signing credentials."""
+import json
+import re
+
 from collectors.aws.client import Aws, AwsError
 from collectors.runtime import CollectionError
-
-
-def discover_base_url(aws: Aws, region: str) -> str:
-    """The gateway is found by name (contains "rhobs") and its stage, never from a stored ID."""
-    try:
-        apis, position = [], None
-        while True:
-            args = ["apigateway", "get-rest-apis", "--region", region, "--limit", "100"] + (["--position", position] if position else [])
-            page = aws.call(*args)
-            apis += page.get("items") or []
-            position = page.get("position")
-            if not position:
-                break
-        named = [a for a in apis if "rhobs" in (a.get("name") or "").lower()]
-        if len(named) != 1:
-            raise CollectionError(f"expected exactly one metrics API gateway (name contains 'rhobs'), found {len(named)}")
-        stages = [s["stageName"] for s in aws.call("apigateway", "get-stages", "--rest-api-id", named[0]["id"],
-                                                    "--region", region).get("item") or []]
-    except AwsError as e:
-        raise CollectionError(f"could not find the metrics API gateway: {e}") from None
-    stage = "prod" if "prod" in stages else (stages[0] if len(stages) == 1 else None)
-    if stage is None:
-        raise CollectionError("the metrics API gateway has no single, identifiable stage")
-    return f"https://{named[0]['id']}.execute-api.{region}.amazonaws.com/{stage}"
 
 
 def read_credentials(aws: Aws) -> dict:
@@ -35,3 +14,44 @@ def read_credentials(aws: Aws) -> dict:
     if not creds.get("AccessKeyId") or not creds.get("SecretAccessKey"):
         raise CollectionError("the read-only profile gave no usable credentials")
     return creds
+
+
+def declared_rest_api(aws, definition):
+    """Find the REST API that matches the exact name in the environment."""
+    name, region = definition["name"], definition["region"]
+    matches = [api for api in aws.list("apigateway", "get-rest-apis", "items", region=region)
+               if api["name"] == name]
+    if len(matches) != 1:
+        raise CollectionError(f"{region}: expected one REST API named {name}, found {len(matches)}")
+    return matches[0]
+
+
+FIELDS = {
+    "request_id": ("requestId", "extendedRequestId"),
+    "caller": ("identity.userArn", "identity.caller"),
+    "method": ("httpMethod",),
+    "resource": ("resourcePath",),
+    "status": ("status",),
+    "request_time": ("requestTime", "requestTimeEpoch"),
+    "source_ip": ("identity.sourceIp",),
+    "integration_status": ("integration.status", "integration.integrationStatus", "integrationStatus"),
+    "integration_latency": ("integration.latency", "integrationLatency"),
+}
+
+
+def access_log_template(template):
+    """Return recognized fields, usable JSON keys and the configured context variables."""
+    variables = set(re.findall(r"\$context\.([\w.]+)", template))
+    found = sorted(f"$context.{variable}" for variable in variables)
+    present = sorted(field for field, aliases in FIELDS.items() if variables.intersection(aliases))
+    # Some access formats substitute numeric variables without JSON quotes.
+    numeric = re.sub(r'(:\s*)(\$context\.[\w.]+)(?=\s*[,}])', r'\1"\2"', template)
+    try:
+        values = json.loads(numeric or "{}").items()
+    except (ValueError, AttributeError):
+        return present, None, found
+    keys = {field: [key for key, value in values if value in [f"$context.{var}" for var in aliases]]
+            for field, aliases in FIELDS.items()}
+    if not all(re.fullmatch(r"[\w ./:-]+", key) for aliases in keys.values() for key in aliases):
+        return present, None, found
+    return sorted(field for field, names in keys.items() if names), keys, found

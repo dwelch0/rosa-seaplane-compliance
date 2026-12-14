@@ -1,0 +1,18 @@
+id: KSI-CNA-IBP
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review failed AWS Foundational Security Best Practices assessments at the configured
+  severity levels and evaluate published EKS insights, authentication modes and managed cluster
+  access policies.
+automation: >-
+  Each daily run reads Security Hub and the EKS configuration and insight APIs for the declared
+  scope.
+validation: >-
+  Tests exercise severity filtering, missing or unassessed insight coverage and cluster
+  configuration findings. Integration verification retains the provider assessments evaluated in the
+  daily report.
+gaps:
+- Provider assessment refresh affects coverage.
+- Kubernetes RBAC, runtime workload privileges and Kubernetes or add-on support need additional
+  evidence.

@@ -1,0 +1,22 @@
+id: log-access-principals
+title: Audit log reader approvals
+description: Detects identities with read permissions on declared audit logs and checks for exact approvals.
+kind: state
+frequency: daily
+targets: accounts
+requirements:
+  - id: KSI-MLA-ALA
+    why: Compares roles and users with read grants on audit logs to the approved reader register.
+  - id: KSI-IAM-ELP
+    why: Identifies potential audit log access without an exact, active approval for the principal and log group.
+limits:
+  - Covers CloudWatch Logs in accounts and regions with declared audit log groups. An account with no declared groups has no applicable inventory.
+  - Includes user grants inherited from IAM groups and permissions boundaries. Excludes and counts AWS service-linked roles. Approval must name the actual user or role.
+  - Evaluates exact groups for FilterLogEvents, StartQuery and GetQueryResults, and listed streams for GetLogEvents. Empty groups can still have group-level grants.
+  - A conditional Allow is treated as potential access. Unconditional matching identity and boundary denies are applied per action and resource. Conditional denies and account-level, session, resource or cross-account policy context require separate evaluation.
+  - Measures granted read capability. Observed log-query attribution, archive reads and other log systems require separate evidence.
+rules:
+  log-access.unapproved-reader:
+    kind: violation
+    title: An audit log reader has no matching approval
+    fix: Remove the excess read grant or obtain approval for the exact identity, region and log group.

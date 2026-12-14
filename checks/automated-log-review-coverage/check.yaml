@@ -1,0 +1,34 @@
+id: automated-log-review-coverage
+title: Automated finding and alarm routing
+description: Reviews configured paths that route threat findings and alarm notifications to consumers.
+kind: state
+frequency: daily
+targets: accounts
+requirements:
+  - id: KSI-MLA-RVL
+    why: Checks whether automatic routes send new threat and vulnerability findings at or above a configured severity to at least one configured target.
+  - id: KSI-MLA-OSM
+    why: Checks the action configuration, receiver confirmation and state freshness of account alarms.
+limits:
+  - Reads the default event bus and metric and composite alarms in declared account regions. Custom buses and central cross-account forwarding need separate end-to-end evidence.
+  - Recognizes GuardDuty Finding, Security Hub Findings - Imported and Findings Imported V2 envelopes. A route is proven for a source when its pattern admits a representative new, active finding at every severity from the configured minimum up. Routes whose filters admit only some of those findings are visible but do not establish a proven match.
+  - Samples describe the observed account. Security Hub samples come from a product without its own check and carry no control compliance status; vulnerability and control results are reviewed by their dedicated checks. Routing by other finding fields is not evaluated.
+  - A target proves routing configuration only. The check does not verify delivery or triage. SNS confirmation is observed only for topics referenced by compatible enabled routes or alarm-state actions and does not establish receiver ownership.
+  - Alarm age uses the state transition time when supplied and the last state update otherwise. Update time may be newer than the transition.
+rules:
+  review.findings-not-routed:
+    kind: violation
+    title: A finding source has no enabled route with a target for findings at the configured severity
+    fix: Configure an enabled route that admits new findings at or above the configured severity for the source.
+  review.unconfirmed-receiver:
+    kind: violation
+    title: A notification topic has missing or unconfirmed receivers
+    fix: Confirm or remove pending subscriptions and verify at least one receiver is active.
+  review.alarm-without-action:
+    kind: violation
+    title: An alarm has no enabled action for its alarm state
+    fix: Enable alarm actions and configure a destination for an alarm transition.
+  review.alarm-stuck:
+    kind: violation
+    title: An alarm has insufficient data past its threshold
+    fix: Restore the metric feed or retire the inactive alarm.

@@ -1,0 +1,48 @@
+{
+  "check": "running-images",
+  "target": "example",
+  "collected_at": "2026-04-20T05:30:00Z",
+  "images": [
+    {
+      "kind": "app",
+      "reference": "quay.io/example/workload@sha256:abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01",
+      "image": "quay.io/example/workload@sha256:abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01",
+      "image_id": "quay.io/example/workload@sha256:abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01",
+      "count": 1,
+      "containers": [
+        {
+          "namespace": "platform",
+          "pod": "worker",
+          "uid": "example-worker",
+          "name": "worker"
+        }
+      ]
+    }
+  ],
+  "excluded_containers": 0,
+  "incomplete": [],
+  "expected": {
+    "registry_hosts": [
+      "quay.io"
+    ],
+    "private_registry": {
+      "host": "mirror.example.test",
+      "region": "eu-west-1"
+    },
+    "exceptions": [],
+    "provenance": {
+      "exceptions": {
+        "repository": "example/private",
+        "path": "exceptions.yaml",
+        "branch": "main",
+        "revision": "example",
+        "blob": "example"
+      },
+      "private_registry": {
+        "parameter": "resolved",
+        "deployment_file": "unused",
+        "file_sha256": null
+      }
+    }
+  }
+}

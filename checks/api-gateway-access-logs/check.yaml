@@ -1,0 +1,33 @@
+id: api-gateway-access-logs
+title: Gateway access-log configuration and caller identity
+kind: event
+targets: gateways
+frequency: daily
+requirements:
+- id: KSI-MLA-LET
+  why: Verifies the configured access-log destination and request fields for declared gateway stages.
+- id: KSI-SVC-VCM
+  why: Flags forwarded requests without a recorded caller on gateways that require AWS identity.
+description: Checks declared REST gateway stages for access-log configuration and recorded
+  caller identity in the UTC event day.
+limits:
+- The environment declares the stages and expected log groups. An account with no declared gateway stages has no targets within this check's scope.
+- A capped log query or records that cannot be classified leave evidence incomplete.
+- Caller and integration counters use the current flat JSON log format for the completed UTC day. Format changes and fields outside flat JSON can limit classification. Counts indicate recorded gateway activity and caller fields, while backend receipt requires separate evidence.
+rules:
+  access-logs.not-configured:
+    kind: violation
+    title: A stage lacks the declared log destination
+    fix: Configure the stage to deliver access logs to the declared log group.
+  access-logs.field-missing:
+    kind: violation
+    title: The access-log format lacks a required field
+    fix: Include the required request context variables in the stage access-log format.
+  access-logs.unauthenticated-forward:
+    kind: violation
+    title: Forwarded requests lack a recorded caller
+    fix: Enforce AWS identity at the gateway and record the authenticated caller.
+  access-logs.incomplete:
+    kind: incomplete
+    title: Gateway log evidence was partial
+    fix: Resolve an unsupported access-log format or a capped log query.

@@ -2,43 +2,21 @@
   "check": "sign-in-paths-restricted",
   "target": "example",
   "collected_at": "2026-01-02T00:00:00Z",
-  "platform": {
-    "repository": "example/platform",
-    "branch": "main",
-    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  },
-  "baseline": {
-    "repository": "example/records",
-    "branch": "main",
-    "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "path": "compliance/registers/identity-providers.yaml",
-    "blob": "cccccccccccccccccccccccccccccccccccccccc"
-  },
-  "providers": [
-    {
-      "name": "example-identity",
-      "protocol": "saml",
-      "issuer": "https://id.example.invalid",
-      "audiences": [],
-      "approved": true
-    }
-  ],
-  "regions": [
-    {
-      "name": "sample-region",
-      "routes": [
-        {
-          "name": "log UI listener rule",
-          "service": "grafana",
-          "auth_before_forward": true,
-          "provider_approved": true,
-          "log_ui": true,
-          "log_access_restricted": true
-        }
-      ],
-      "missing_services": [],
-      "problems": []
-    }
-  ],
-  "problems": []
+  "regions": ["example-region"],
+  "providers": [{"protocol": "oidc", "name": "issuer", "issuer": "https://id.example.invalid", "client_ids": ["one"]}],
+  "listeners": [{
+    "balancer": "frontend",
+    "region": "example-region",
+    "protocol": "HTTPS",
+    "port": 443,
+    "rules": [{"name": "default", "actions": [
+      {"type": "authenticate", "issuer": "https://id.example.invalid", "unauthenticated": "authenticate"},
+      {"type": "forward", "issuer": null, "unauthenticated": null}
+    ]}]
+  }],
+  "expected": {
+    "providers": [{"protocol": "oidc", "name": "issuer", "issuer": "https://id.example.invalid", "client_ids": ["one"], "region": null}],
+    "issuers": [{"issuer": "https://id.example.invalid", "region": null}],
+    "provenance": {"local": true, "file": "identity-providers.yaml"}
+  }
 }

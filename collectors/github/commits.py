@@ -52,18 +52,27 @@ class Gh:
 
 def read_merged_changes(gh: Gh, repo: str, branch: str, window_start: datetime, window_end: datetime) -> tuple:
     """Read merges in [start, end), paging by update time until the window is covered."""
+    return _merged_records(gh, repo, branch, window_start, window_end, include_number=False)
+
+
+def read_merged_pull_requests(gh: Gh, repo: str, branch: str, window_start: datetime, window_end: datetime) -> tuple:
+    """Read merges with PR numbers for consumers that need per-PR details."""
+    return _merged_records(gh, repo, branch, window_start, window_end, include_number=True)
+
+
+def _merged_records(gh, repo, branch, window_start, window_end, *, include_number):
     owner, name = repo.split("/")
     query = """query($owner: String!, $name: String!, $base: String!, $after: String) {
       repository(owner: $owner, name: $name) {
         pullRequests(states: MERGED, baseRefName: $base, first: 50, after: $after,
                      orderBy: {field: UPDATED_AT, direction: DESC}) {
           pageInfo { hasNextPage endCursor }
-          nodes { mergedAt updatedAt mergeCommit { oid } }
+          nodes { number mergedAt updatedAt mergeCommit { oid } }
         }
       }
     }"""
-    changes, problems, after = [], [], None
-    for page_no in range(1, MAX_PR_PAGES + 1):
+    changes, incomplete, after = [], [], None
+    for _ in range(MAX_PR_PAGES):
         data = gh.graphql(query, owner=owner, name=name, base=branch, after=after)
         prs = data["data"]["repository"]["pullRequests"]
         nodes = prs["nodes"]
@@ -71,30 +80,24 @@ def read_merged_changes(gh: Gh, repo: str, branch: str, window_start: datetime, 
             merged = n.get("mergedAt")
             sha = ((n.get("mergeCommit") or {}).get("oid") or "").lower()
             if merged and window_start <= parse_time(merged) < window_end and SHA_RE.match(sha):
-                changes.append({"sha": sha, "merged_at": utc_iso(merged)})
+                row = {"sha": sha, "merged_at": utc_iso(merged)}
+                if include_number:
+                    row["number"] = n["number"]
+                changes.append(row)
         updated = [parse_time(n["updatedAt"]) for n in nodes if n.get("updatedAt")]
         if not prs["pageInfo"]["hasNextPage"] or (updated and min(updated) < window_start):
             break
-        if page_no == MAX_PR_PAGES:
-            problems.append(f"more than {MAX_PR_PAGES} pages of merged pull requests, so the day was not fully read")
-            break
         after = prs["pageInfo"]["endCursor"]
+    else:
+        incomplete.append(f"more than {MAX_PR_PAGES} pages of merged pull requests, so the day was not fully read")
     changes.sort(key=lambda c: c["merged_at"])
     seen, unique = set(), []
     for c in changes:
-        if c["sha"] not in seen:
-            seen.add(c["sha"])
+        key = c["number"] if include_number else c["sha"]
+        if key not in seen:
+            seen.add(key)
             unique.append(c)
-    return unique, problems
-
-
-def read_head(gh: Gh, repo: str, branch: str) -> dict:
-    data = gh.api(f"repos/{repo}/commits/{branch}")
-    sha = (data.get("sha") or "").lower()
-    when = ((data.get("commit") or {}).get("committer") or {}).get("date")
-    if not SHA_RE.match(sha) or not when:
-        raise CollectionError(f"cannot read the head of {branch}")
-    return {"sha": sha, "committed_at": utc_iso(when)}
+    return unique, incomplete
 
 
 def branch_sha(gh: Gh, repo: str, branch: str) -> str:

@@ -1,0 +1,23 @@
+{
+  "check": "aws-privileged-roles",
+  "target": "example",
+  "skipped_service_role_policies": 0,
+
+  "collected_at": "2026-10-01T04:05:06Z",
+  "policies": {
+    "one": [
+      {"effect":"Allow", "actions":["iam:*"], "action_count":1, "not_action":false, "resources":["*"], "not_resource":false, "conditional":false}
+    ]
+  },
+  "principals": [
+    {
+      "type":"role", "name":"example-role", "policy_ids":["one"], "max_session_seconds":7200,
+      "trust":[{"effect":"Allow", "conditional":true, "principals":{"aws":["*"], "federated":[], "service":[]}}]
+    }
+  ],
+  "expected": {
+    "approved": [],
+    "threshold_seconds":3600,
+    "trust_exceptions":[], "provenance":{"privileged-access":{"local":true, "file":"privileged-access.yaml"}, "exceptions":{"local":true, "file":"exceptions.yaml"}}
+  }
+}

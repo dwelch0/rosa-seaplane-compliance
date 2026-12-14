@@ -1,38 +1,43 @@
-package sign_in_paths_restricted
+import "time"
 
 check: "sign-in-paths-restricted"
-target: string
-collected_at: string
-platform: null | {
-	repository: string
-	branch: string
-	revision: =~"^[0-9a-f]{40}$"
+target: #Name
+collected_at: time.Time
+regions: [#Name, ...#Name]
+providers: [...#Provider]
+listeners: [...#Listener]
+expected: {providers: [...#ProviderApproval], issuers: [...#Issuer], provenance: #Provenance}
+
+#Name: string & !=""
+#Provider: {
+	protocol: "saml" | "oidc"
+	name: #Name
+	issuer: #Name
+	client_ids: [...#Name]
 }
-baseline: null | {
-	repository: string
-	branch: string
-	revision: =~"^[0-9a-f]{40}$"
-	path: string
-	blob: =~"^[0-9a-f]{40}$"
+#ProviderApproval: {
+	#Provider
+	region: #Name | null
 }
-providers: [...{
-	name: string
-	protocol: string
-	issuer: string
-	audiences: [...string]
-	approved: bool | null
-}]
-regions: [...{
-	name: string
-	routes: [...{
-		name: string
-		service: string
-		auth_before_forward: bool
-		provider_approved: bool | null
-		log_ui: bool
-		log_access_restricted: bool | null
-	}]
-	missing_services: [...string]
-	problems: [...string]
-}]
-problems: [...string]
+#Listener: {
+	balancer: #Name
+	region: #Name
+	protocol: "HTTP" | "HTTPS"
+	port: int & >0 & <=65535
+	rules: [...#Rule]
+}
+#Rule: {
+	name: #Name
+	actions: [...#Action]
+}
+#Action: {
+	type: "authenticate"
+	issuer: #Name
+	unauthenticated: "authenticate" | "allow" | "deny"
+} | {
+	type: "forward" | "redirect" | "fixed-response" | "other"
+	issuer: null
+	unauthenticated: null
+}
+#Issuer: {issuer: #Name, region: null | #Name}
+#Provenance: {local: true, file: #Name} | {repository: #Name, path: #Name, branch: #Name, revision: #Name, blob: #Name}

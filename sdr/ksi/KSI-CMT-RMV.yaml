@@ -1,0 +1,20 @@
+id: KSI-CMT-RMV
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks compare management and Kubernetes writes with reviewed actor approvals, merged changes with
+  applied revisions, and running cluster nodes with the image and launch baseline used to provision
+  them.
+automation: >-
+  Each daily run reads CloudTrail and EKS audit logs for the completed UTC day. GitHub changes and
+  AWS CodePipeline Apply receipts supply deployment evidence. EC2 image and node observations and
+  IAM role statements describe current node configuration.
+validation: >-
+  Tests cover missing deployment receipts, unreviewed writes, collection gaps, and image, launch age
+  and role checks. Integration verification compares observed revisions and running nodes with the
+  recorded baseline.
+gaps:
+- AWS and Kubernetes activity cannot be fully matched to deployed revisions using the current
+  sources.
+- Active launch-template drift, environment overrides and untagged nodes need separate evidence.
+- Direct reconciliation with infrastructure state and workload snapshots remains separate.

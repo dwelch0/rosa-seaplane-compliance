@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Read running node images, launch settings and assigned roles for one account."""
+
+import os
+import sys
+from pathlib import Path
+from urllib.parse import quote
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.boundary import region_status
+from collectors.aws.client import Aws
+from collectors.aws.codepipeline import recent_deployment
+from collectors.aws.node_inventory import IMAGE_ID, image_metadata, profile_role, role_policy_facts, running_nodes
+from collectors.github.commits import Gh
+from collectors.github.github import content_text
+from collectors.github.registers import read_register
+from collectors.runtime import CollectionError, envelope, run
+from tool import aws_access, environment
+
+
+def image_pin(gh, settings, revision):
+    path = quote(settings["configuration"])
+    text = content_text(gh, f"repos/{settings['repository']}/contents/{path}?ref={revision}")
+    if text is None:
+        raise CollectionError("node image configuration is absent at the applied revision")
+    try:
+        value = yaml.safe_load(text)
+        for key in settings["pin-key"].split("."):
+            value = value[key]
+            if value is None:
+                return None
+    except (KeyError, TypeError, yaml.YAMLError):
+        raise CollectionError("the applied node image configuration does not contain the declared pin") from None
+    if not IMAGE_ID.fullmatch(str(value)):
+        raise CollectionError("the applied node image pin is not a valid image ID")
+    return value
+
+
+def applied_pins(gh, config, account, observed, aws_factory):
+    pins, revisions, clients = [], {}, {}
+    settings, deployment = config["node-images"], config["deployment"]
+    if not deployment or settings["repository"] != deployment["repository"]:
+        raise CollectionError("node image configuration and deployment must name the same repository")
+    pipelines = {row["name"]: row for row in deployment["pipelines"]}
+    for cluster in config["clusters"]:
+        name, region = cluster["name"], cluster["region"]
+        if cluster["account"] != account or (region, name) not in observed:
+            continue
+        pipeline = pipelines.get(f"{name}-pipeline")
+        if pipeline is None or pipeline.get("region") != region:
+            raise CollectionError(f"no declared provisioning pipeline for cluster {name} in {region}")
+        reader = pipeline["account"]
+        if reader not in clients:
+            clients[reader] = aws_factory(aws_access.readonly_profile(reader))
+        _, deployment_run = recent_deployment(clients[reader], pipeline["name"], region)
+        revision = deployment_run["sha"] if deployment_run else None
+        if not revision:
+            raise CollectionError(f"no applied provisioning revision for cluster {name} in {region}")
+        if revision not in revisions:
+            revisions[revision] = image_pin(gh, settings, revision)
+        pins.append({"cluster": name, "region": region, "pipeline": pipeline["name"],
+                     "revision": revision, "image": revisions[revision]})
+    return pins
+
+
+def inventory(aws, regions):
+    result, profiles = [], {}
+    for region in regions:
+        nodes, excluded = running_nodes(aws, region)
+        images = image_metadata(aws, region, {row["image_id"] for row in nodes})
+        for row in nodes:
+            arn = row.pop("profile")
+            if arn is not None and arn not in profiles:
+                profiles[arn] = profile_role(aws, arn)
+            row["role"] = profiles[arn] if arn is not None else None
+        result.append({"name": region, "excluded": excluded, "nodes": nodes, "images": images})
+    return result, role_policy_facts(aws, set(profiles.values()))
+
+
+def collect(target, aws_factory=Aws, gh=None, config=None):
+    config = environment.load() if config is None else config
+    if not config["node-images"] or not config["regions"]:
+        raise CollectionError("no node image baseline or home region is configured")
+    aws = aws_factory(os.environ["AWS_PROFILE"])
+    gh = Gh() if gh is None else gh
+    regions = [row["name"] for row in region_status(aws, config["regions"][0]) if row["opt_in"] != "not-opted-in"]
+    if not set(config["regions"]).issubset(regions):
+        raise CollectionError("a configured region was missing from the enabled-region inventory")
+    observations, roles = inventory(aws, regions)
+    observed = {(region["name"], cluster) for region in observations for node in region["nodes"]
+                for cluster in node["clusters"] if len(node["clusters"]) == 1}
+    register = read_register(gh, config["records"], "exceptions", environment=config["name"], account=target)
+    exceptions = [{key: row[key] for key in ("id", "subject", "region", "expires")}
+                  for row in register["entries"] if row["kind"] == "node-image"]
+    expected = {"pins": applied_pins(gh, config, target, observed, aws_factory),
+                "owners": config["node-images"]["owners"], "max_age_days": config["thresholds"]["node-max-age-days"],
+                "exceptions": exceptions, "provenance": {"exceptions": register["provenance"]}}
+    return envelope(target, regions=observations, roles=roles, expected=expected)
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

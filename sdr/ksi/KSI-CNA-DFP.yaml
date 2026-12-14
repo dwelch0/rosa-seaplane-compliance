@@ -1,0 +1,19 @@
+id: KSI-CNA-DFP
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review compute settings, Kubernetes workload defaults and cluster access. They compare
+  deployed node images and launch settings with the applied baseline and inspect privileged role
+  grants and trust.
+automation: >-
+  Each daily run reads Security Hub, EKS, EC2 and IAM observations, with deployment receipts for the
+  node baseline. The manifest check renders the declared Helm charts from a pinned GitHub revision.
+validation: >-
+  Tests cover metadata hop limits, node baseline mismatches, broad role grants, cluster
+  authentication and rendered workload settings. Integration evidence includes the revision used for
+  rendered and deployed settings.
+gaps:
+- Rendered manifests and provider settings cover their declared configurations.
+- Runtime overrides, Kubernetes RBAC, effective access, and host and workload behavior require
+  additional evidence.
+- The collector identifies nodes by their ownership tags.

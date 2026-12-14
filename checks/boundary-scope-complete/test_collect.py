@@ -1,95 +1,98 @@
-import os
+import json
 import runpy
+import sys
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-CHECK = Path(__file__).resolve().parent
-ACCOUNT_ID = "1" * 12
-HOME = "us-east-1"
-OUTSIDE = "us-west-2"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import AwsError
+from collectors.runtime import CollectionError
+from tests.fakes import FakeAws, set_env
+
+COLLECT = runpy.run_path(str(Path(__file__).with_name("collect")))["collect"]
+REGIONS = ["eu-central-1", "eu-west-1"]
+OUTSIDE = "eu-south-1"
 DISABLED = "ap-south-2"
+INVENTORY, WORKLOAD = "inventory", "workload"
 CONFIG = {
-    "regions": [HOME],
-    "accounts": [{"name": "example", "log_query_groups": {HOME: ["/aws/eks/example-cluster/cluster"]}}],
-    "deployment": {"pipelines": [{"account": "example", "name": "example-pipeline"}]},
+    "regions": REGIONS,
+    "accounts": [{"name": INVENTORY, "snapshot_path": "control_account_id"},
+                 {"name": WORKLOAD, "snapshot_path": "{region}.workload_account_id"}],
+    "boundary": {"inventory-account": INVENTORY},
+    "clusters": [{"name": "example-cluster", "region": REGIONS[0], "account": WORKLOAD}],
+    "deployment": {"pipelines": [{"name": "example-pipeline", "region": REGIONS[1], "account": INVENTORY}]},
 }
 
 
-class FakeAws:
-    def __init__(self):
-        self.calls = []
-        self.responses = {
-            ("sts", "get-caller-identity", HOME): {"Account": ACCOUNT_ID},
-            ("ec2", "describe-regions", HOME): {
-                "Regions": [
-                    {"RegionName": HOME, "OptInStatus": "opt-in-not-required"},
-                    {"RegionName": DISABLED, "OptInStatus": "not-opted-in"},
-                    {"RegionName": OUTSIDE, "OptInStatus": "opt-in-not-required"},
-                ],
-            },
-            ("eks", "list-clusters", HOME): {"clusters": ["example-cluster"]},
-            ("eks", "list-clusters", OUTSIDE): {"clusters": []},
-            ("codepipeline", "list-pipelines", HOME): {"pipelines": [{"name": "example-pipeline"}]},
-            ("codepipeline", "list-pipelines", OUTSIDE): {"pipelines": []},
+def aws_fixture(omit_clusters=False):
+    data = {
+        ("ec2", "describe-regions", REGIONS[0]): {"Regions": [
+            {"RegionName": REGIONS[0], "OptInStatus": "opt-in-not-required"},
+            {"RegionName": REGIONS[1], "OptInStatus": "opt-in-not-required"},
+            {"RegionName": OUTSIDE, "OptInStatus": "opted-in"},
+            {"RegionName": DISABLED, "OptInStatus": "not-opted-in"},
+        ]},
+        ("eks", "list-clusters", REGIONS[0]): {"clusters": []},
+        ("eks", "list-clusters", REGIONS[1]): {"clusters": []},
+        ("eks", "list-clusters", OUTSIDE): {"clusters": ["unlisted"]},
+        ("codepipeline", "list-pipelines", REGIONS[0]): {"pipelines": []},
+        ("codepipeline", "list-pipelines", REGIONS[1]): {"pipelines": [{"name": "example-pipeline"}]},
+        ("codepipeline", "list-pipelines", OUTSIDE): {"pipelines": []},
+    }
+    if omit_clusters:
+        data[("eks", "list-clusters", OUTSIDE)] = AwsError("inventory denied")
+    return FakeAws(data)
+
+
+class BoundaryInventory(unittest.TestCase):
+    def collect(self, aws, target, snapshot=None, config=CONFIG):
+        with set_env(RSC_CHECK="boundary-scope-complete", RSC_DATE=None, RSC_ACCOUNTS_FILE=snapshot):
+            return COLLECT(target, aws, config)
+
+    def test_inventory_target_reports_snapshot_names_and_drops_account_ids(self):
+        aws = aws_fixture()
+        observed_id, other_region_id, outside_id, control_id = [digit * 12 for digit in "2345"]
+        snapshot = {
+            "control_account_id": control_id,
+            REGIONS[0]: {"all_account_ids": {"source-name": observed_id}, "workload_account_id": observed_id},
+            REGIONS[1]: {"all_account_ids": {"other-source-name": other_region_id, "undeclared-name": outside_id},
+                         "workload_account_id": other_region_id},
         }
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "snapshot.json"
+            path.write_text(json.dumps(snapshot))
+            evidence = self.collect(aws, INVENTORY, path)
+        self.assertEqual(evidence["accounts"], ["undeclared-name", WORKLOAD])
+        self.assertEqual(evidence["expected"], {
+            "regions": REGIONS,
+            "clusters": [],
+            "pipelines": [{"name": "example-pipeline", "region": REGIONS[1]}],
+            "accounts": [INVENTORY, WORKLOAD],
+        })
+        self.assertEqual(evidence["opted_in_regions"], [OUTSIDE])
+        self.assertIn({"name": OUTSIDE, "clusters": ["unlisted"], "pipelines": []}, evidence["regions"])
+        self.assertTrue(all(call[2] != DISABLED for call in aws.calls))
+        self.assertEqual({call[2] for call in aws.calls if call[0] == "codepipeline"}, {*REGIONS, OUTSIDE})
+        self.assertNotRegex(json.dumps(evidence), r"[0-9]{12}")
 
-    def call(self, service, op, *args, region):
-        assert args[-2:] == ("--region", region)
-        self.calls.append((service, op, region))
-        result = self.responses[(service, op, region)]
-        if isinstance(result, Exception):
-            raise result
-        return result
+    def test_other_accounts_do_not_read_snapshot_and_keep_regional_declarations(self):
+        evidence = self.collect(aws_fixture(), WORKLOAD, "missing-snapshot.json")
+        self.assertEqual(evidence["accounts"], [])
+        self.assertEqual(evidence["expected"]["clusters"], [{"name": "example-cluster", "region": REGIONS[0]}])
+        self.assertEqual(evidence["expected"]["pipelines"], [])
 
+    def test_region_listing_without_enabled_regions_fails_collection(self):
+        aws = FakeAws({("ec2", "describe-regions", REGIONS[0]): {"Regions": []}})
+        with self.assertRaisesRegex(CollectionError, "no enabled"):
+            self.collect(aws, WORKLOAD)
 
-class BoundaryCollector(unittest.TestCase):
-    def collect(self, aws):
-        collector = runpy.run_path(str(CHECK / "collect"))["collect"]
-        support = collector.__globals__
-        with (
-            patch.dict(os.environ, {"AWS_PROFILE": "rsc-example-ro", "RSC_CHECK": "boundary-scope-complete"}),
-            patch.dict(support, {"Aws": lambda _: aws}),
-            patch.object(support["environment"], "load", return_value=CONFIG),
-            patch.object(support["aws_access"], "resolve_accounts", return_value={"example": ACCOUNT_ID}),
-            patch.object(support["aws_access"], "snapshot_file", return_value=Path("unused.json")),
-        ):
-            return collector("example")
+    def test_missing_region_availability_is_reported_as_a_missing_api_field(self):
+        aws = FakeAws({("ec2", "describe-regions", REGIONS[0]): {"Regions": [{"RegionName": REGIONS[0]}]}})
+        with self.assertRaisesRegex(KeyError, "OptInStatus"):
+            self.collect(aws, WORKLOAD)
 
-    def test_scans_all_enabled_regions_without_treating_default_availability_as_a_deployment(self):
-        aws = FakeAws()
-        result = self.collect(aws)
-        self.assertIs(result["account_matches_snapshot"], True)
-        self.assertEqual(result["declared_pipelines"], ["example-pipeline"])
-        self.assertEqual(len(result["region_status"]), 3)
-        self.assertEqual([row["name"] for row in result["regions"]], [HOME, OUTSIDE])
-        self.assertTrue(all(region != DISABLED for _, _, region in aws.calls))
-        self.assertEqual(result["regions"][0]["declared_clusters"], ["example-cluster"])
-        self.assertEqual(result["regions"][1]["declared_clusters"], [])
-
-    def test_account_mismatch_skips_inventory_reads(self):
-        aws = FakeAws()
-        aws.responses[("sts", "get-caller-identity", HOME)] = {"Account": "2" * 12}
-        result = self.collect(aws)
-        self.assertIs(result["account_matches_snapshot"], False)
-        self.assertEqual(result["regions"], [])
-        self.assertEqual(aws.calls, [("sts", "get-caller-identity", HOME)])
-        self.assertNotIn(ACCOUNT_ID, str(result))
-
-    def test_region_failure_preserves_declared_region_inventories(self):
-        aws = FakeAws()
-        aws.responses[("ec2", "describe-regions", HOME)] = OSError("unavailable")
-        result = self.collect(aws)
-        self.assertIsNone(result["region_status"])
-        self.assertEqual(result["regions"][0]["clusters"], ["example-cluster"])
-        self.assertEqual(len(result["regions"]), 1)
-        self.assertEqual(result["problems"], ["AWS region availability could not be read completely"])
-
-    def test_partial_cluster_inventory_preserves_pipeline_inventory(self):
-        aws = FakeAws()
-        aws.responses[("eks", "list-clusters", HOME)] = {"clusters": ["example-cluster"], "nextToken": "partial"}
-        result = self.collect(aws)
-        home = result["regions"][0]
-        self.assertIsNone(home["clusters"])
-        self.assertEqual(home["pipelines"], ["example-pipeline"])
-        self.assertEqual(home["problems"], ["EKS cluster inventory could not be read completely"])
+    def test_failed_inventory_read_raises(self):
+        with self.assertRaisesRegex(AwsError, "inventory denied"):
+            self.collect(aws_fixture(omit_clusters=True), WORKLOAD)

@@ -1,0 +1,31 @@
+{
+  "check": "eks-cluster-configuration",
+  "target": "example",
+  "collected_at": "2026-03-01T04:00:00Z",
+  "cluster": {
+    "name": "example",
+    "account": "test-ops",
+    "region": "us-west-1"
+  },
+  "authentication_mode": "API",
+  "access_policies": [],
+  "insights": [
+    {
+      "id": "sample",
+      "name": "Node versions",
+      "category": "UPGRADE_READINESS",
+      "status": "PASSING",
+      "refreshed_at": "2026-03-01T03:00:00Z",
+      "transitioned_at": "2026-02-01T04:00:00Z"
+    }
+  ],
+  "expected": {
+    "cluster_admins": [],
+    "warning_days": 30,
+    "refresh_hours": 48,
+    "provenance": {
+      "local": true,
+      "file": "privileged-access.yaml"
+    }
+  }
+}

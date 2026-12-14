@@ -5,35 +5,30 @@ targets: accounts
 frequency: daily
 requirements:
 - id: KSI-IAM-JIT
-  why: Verifies the approved access path and duration of observed privileged role sessions.
-- id: KSI-MLA-ALA
-  why: Attributes sessions for roles that read audit logs to stable caller identities.
-description: Reads successful role assumptions for privileged and declared audit-log roles over
-  the UTC day. Checks the caller and target against approved access paths and reconciles observed
-  sessions with role last-use metadata.
+  why: Compares callers and durations of observed privileged role sessions against reviewed paths and limits.
+description: Reads successful assumptions of reviewed or administrator-equivalent roles in
+  enabled regions over the UTC day and compares them with the approved callers and session limits.
 limits:
-- Uses the current role and directly attached policy inventory. Historical policy changes, effective
-  permissions beyond that inventory, and service-linked roles require separate evidence.
-- Searches enabled regional identity endpoints and the global endpoint. A caller's copy of a
-  cross-account event can corroborate an otherwise unattributed principal.
-- A private baseline declares audit-log role IDs and exact role-and-actor approvals. The reader role
-  is excluded by its exact configured ARN.
-- A role can be used after the day its session began. The collector looks back up to 12 hours when
-  reconciling the last-use timestamp and assesses session rules only for the selected UTC day.
+- Uses the current role and direct identity policy inventory. Historical policy changes, effective
+  permissions and roles deleted before collection require separate evidence.
+- Searches CloudTrail management event history by target role ARN. Truncated lookups leave
+  coverage incomplete and retain verified observations.
+- Federation events can omit session expiration. These events are still evaluated for caller
+  approval and their duration coverage is reported as incomplete.
+- Caller matching uses the recorded ARN or a type, origin and principal identity assembled
+  from the CloudTrail event. Findings group sessions with the same role and caller. The searched
+  regions, role ARNs, broad grants and individual events remain visible in the evidence.
+- Single-wildcard caller patterns stay within colon and slash delimiters.
 rules:
-  privileged-session.path:
+  assumptions.unapproved-caller:
     kind: violation
-    title: A privileged role session uses an unapproved access path
+    title: A privileged role was assumed by an unapproved caller
     fix: Use the reviewed just-in-time or deployment path for this role.
-  privileged-session.duration:
+  assumptions.session-too-long:
     kind: violation
-    title: A privileged role session exceeds one hour
-    fix: Reduce the duration of sessions issued for the role to at most one hour.
-  privileged-session.use-unverified:
+    title: A privileged session exceeds its allowed duration
+    fix: Reduce the session duration to the environment and approved role limits.
+  assumptions.incomplete:
     kind: incomplete
-    title: Recorded role use has no corroborating session
-    fix: Verify event delivery for the relevant regional and global identity endpoints.
-  privileged-session.evidence-unverified:
-    kind: incomplete
-    title: Privileged role scope, session evidence, or its approval could not be established
-    fix: Verify the role inventory, private access-path declarations, and identity event reads.
+    title: Privileged session evidence was partly available
+    fix: Verify the CloudTrail lookup and issued session duration before using the report as complete evidence.

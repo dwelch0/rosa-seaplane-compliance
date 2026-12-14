@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Read IAM permission grants and trust for one account."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.iam_policy import authorization_facts
+from collectors.github.commits import Gh
+from collectors.github.registers import read_registers, region_matches
+from collectors.runtime import CollectionError, envelope, run
+from tool import environment
+
+
+def collect(target):
+    config = environment.load()
+    aws = Aws(os.environ["AWS_PROFILE"])
+    policies, principals, skipped = authorization_facts(aws, skip_service_role_policies=True)
+    role_settings = {row["RoleName"]: row for row in aws.list("iam", "list-roles", "Roles")}
+    observed_roles = {row["name"] for row in principals if row["type"] == "role"}
+    if observed_roles != role_settings.keys():
+        raise CollectionError("IAM role inventory changed while it was being read")
+    for role in principals:
+        if role["type"] == "role":
+            settings = role_settings[role["name"]]
+            if role.pop("arn") != settings["Arn"]:
+                raise CollectionError("IAM role identity changed while it was being read")
+            role["max_session_seconds"] = settings["MaxSessionDuration"]
+
+    registers = read_registers(Gh(), config["records"], ("privileged-access", "exceptions"),
+                               environment=config["name"], account=target)
+    approved = [{"role": row["role"], "region": row["region"], "trusted_principals": row["trusted-principals"]}
+                for row in registers["privileged-access"]["entries"] if row["kind"] == "role"]
+    exceptions = [row["subject"] for row in registers["exceptions"]["entries"]
+                  if row["kind"] == "iam-trust" and region_matches(row["region"], "global")]
+    expected = {"approved": approved, "threshold_seconds": config["thresholds"]["privileged-session-seconds"],
+                "trust_exceptions": exceptions,
+                "provenance": {name: register["provenance"] for name, register in registers.items()}}
+    return envelope(target, policies=policies, principals=principals, skipped_service_role_policies=skipped,
+                    expected=expected)
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

@@ -1,0 +1,39 @@
+{
+  "check": "post-change-procedure-review",
+  "target": "example/deploy",
+  "collected_at": "2026-10-02T03:00:00Z",
+  "covers_date": "2026-10-01",
+  "branch": "example-branch",
+  "pull_requests": [
+    {
+      "number": 7,
+      "author": "example-author",
+      "merged_at": "2026-10-01T10:00:00Z",
+      "changed_paths": [
+        "lifecycle/cleanup/slot.yaml"
+      ],
+      "updated_paths": [
+        "lifecycle/cleanup/slot.yaml"
+      ],
+      "markers": [
+        {
+          "author": "example-reviewer",
+          "source": "review",
+          "reference": "https://example.test/review",
+          "recorded_at": "2026-10-01T09:00:00Z",
+          "edited_at": null
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "procedures": [
+      {
+        "path": "lifecycle/**",
+        "runbooks": [
+          "docs/cleanup.md"
+        ]
+      }
+    ]
+  }
+}

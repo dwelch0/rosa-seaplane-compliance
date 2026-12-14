@@ -1,0 +1,20 @@
+{
+  "check": "leftover-cloud-resources",
+  "target": "example",
+  "collected_at": "2026-01-03T00:00:00Z",
+  "regions": [{
+    "name": "us-east-1",
+    "volumes": [{"id": "vol-example", "created": "2026-01-01T00:00:00Z", "state": "available", "attachments": 0}],
+    "addresses": [{"id": "eipalloc-example", "associated": false, "created": "2026-01-01T00:00:00Z"}],
+    "groups": [{"id": "sg-example", "default": false, "interfaces": 0}],
+    "balancers": [{"id": "example", "dns": "example.us-east-1.elb.amazonaws.com", "targets": 0}],
+    "cluster_tags": [{"id": "resource-example", "cluster": "fixture-cluster"}],
+    "unmapped_tags": [],
+    "platform_tag_count": 0
+  }],
+  "aliases": [{"id": "example-zone/service.example.test./A", "target": "absent.us-east-1.elb.amazonaws.com", "target_region": "us-east-1", "observation": "NXDOMAIN"}],
+  "other_aliases": 0,
+  "cluster_sets": [{"cluster": "fixture-management", "namespaces": 3, "complete": true, "hosted": []}],
+  "incomplete": [],
+  "expected": {"grace_hours": 24, "exceptions": [], "provenance": {"local": true, "file": "exceptions.yaml"}}
+}

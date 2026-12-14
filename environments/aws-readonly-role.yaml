@@ -26,11 +26,13 @@ tags:
 managed-policies:
   - arn: arn:aws:iam::aws:policy/SecurityAudit
     needed-by:
-      - no-long-term-keys (IAM credential report / users and access keys)
-      - change-logging
+      - no-long-term-keys (IAM credential report and account summary)
+      - aws-privileged-roles, log-access-principals (IAM policy and role inventory)
+      - AWS Security Hub baseline checks (posture and findings)
   - arn: arn:aws:iam::aws:policy/job-function/ViewOnlyAccess
     needed-by:
-      - change-logging: trail and CloudWatch monitoring metadata
+      - boundary-scope-complete (resource inventory)
+      - changes-deployed, node-image-baseline (pipeline metadata and applied revision)
 
 # Permissions added explicitly, so the need is recorded even where a managed policy
 # above already grants it. Read-only actions only.
@@ -40,42 +42,119 @@ actions:
   - action: iam:GetCredentialReport
     needed-by: no-long-term-keys (no IAM user has an active access key)
   - action: cloudtrail:LookupEvents
-    needed-by: long-term-key-use (no non-user principal authenticated with a long-term key)
-  # The behavior method (long-term-key-use) finds each existing key, asks the audit log
-  # about it, and cross-checks IAM's own last-used record. SecurityAudit already grants
-  # these; they are listed so the need is on record.
+    needed-by: aws-manual-changes, leftover-cloud-resources, privileged-role-assumptions, aws-role verify
   - action: iam:ListUsers
-    needed-by: long-term-key-use (find the IAM users whose keys to look up)
-  - action: iam:ListAccessKeys
-    needed-by: long-term-key-use (find each user's active and inactive access keys)
-  - action: iam:GetAccessKeyLastUsed
-    needed-by: long-term-key-use (cross-check each key's last use against the audit log)
+    needed-by: aws-role verify (read-access probe)
   - action: iam:GetAccountSummary
-    needed-by: long-term-key-use (root key presence), no-long-term-keys (root password and key presence)
+    needed-by: no-long-term-keys (root password and key presence)
   - action: codepipeline:ListPipelineExecutions
-    needed-by: changes-deployed (did the latest pipeline execution succeed)
-  - action: codepipeline:GetPipelineExecution
-    needed-by: changes-deployed (which commit an execution applied)
-  - action: codepipeline:GetPipelineState
-    needed-by: changes-deployed (is an execution in progress)
+    needed-by: changes-deployed, node-image-baseline (latest execution and latest success)
   - action: codepipeline:ListActionExecutions
-    needed-by: changes-deployed (read the applied-commit output variable of the Apply step)
+    needed-by: changes-deployed, node-image-baseline (applied revision receipt)
+  - action: codepipeline:GetPipeline
+    needed-by: changes-deployed (branch and changed-file trigger scope)
+  - action: ec2:DescribeRegions
+    needed-by: aws-manual-changes, aws-security-group-egress, boundary-scope-complete, leftover-cloud-resources, node-image-baseline, privileged-role-assumptions, secret-rotation-records
+  - action: ec2:DescribeSecurityGroups
+    needed-by: aws-security-group-egress, leftover-cloud-resources (rules and unused groups)
+  - action: ec2:GetManagedPrefixListEntries
+    needed-by: aws-security-group-egress (CIDRs referenced by outbound rules)
+  - action: iam:GetSAMLProvider
+    needed-by: sign-in-paths-restricted (SAML entity ID)
+  - action: securityhub:DescribeHub
+    needed-by: AWS Security Hub baseline and findings checks (service readiness)
+  - action: securityhub:GetEnabledStandards
+    needed-by: AWS Security Hub baseline and findings checks (standards readiness)
+  - action: securityhub:BatchGetSecurityControls
+    needed-by: AWS Security Hub baseline checks (control metadata and enablement)
+  - action: securityhub:GetFindings
+    needed-by: AWS Security Hub baseline and findings checks (active assessments)
+  - action: inspector2:BatchGetAccountStatus
+    needed-by: aws-vulnerability-findings (regional scanner readiness)
+  - action: inspector2:ListFindings
+    needed-by: aws-vulnerability-findings (active package and network findings)
+  - action: securityhub:ListSecurityControlDefinitions
+    needed-by: Security Hub control-list review (provider definitions)
+  - action: config:ListConfigurationRecorders
+    needed-by: Security Hub readiness verification (service-linked recorder)
+  - action: iam:GetAccountAuthorizationDetails
+    needed-by: aws-privileged-roles, log-access-principals, privileged-role-assumptions
+  - action: iam:GetInstanceProfile
+    needed-by: node-image-baseline (role assigned to the instance)
+  - action: iam:ListAttachedRolePolicies
+    needed-by: node-image-baseline (managed role policy references)
+  - action: iam:ListRolePolicies
+    needed-by: node-image-baseline (inline role policy names)
+  - action: iam:GetRolePolicy
+    needed-by: node-image-baseline (inline role policy documents)
+  - action: iam:GetPolicy
+    needed-by: node-image-baseline, log-access-principals (default version of a referenced policy)
+  - action: iam:GetPolicyVersion
+    needed-by: node-image-baseline, log-access-principals (default policy documents)
+  - action: ec2:DescribeInstances
+    needed-by: node-image-baseline, workload-redundancy (running nodes and workload zone fallback)
+  - action: ec2:DescribeImages
+    needed-by: node-image-baseline (AMI owner, name and creation time)
+  - action: ec2:DescribeVolumes
+    needed-by: leftover-cloud-resources (unattached volumes and their age)
+  - action: ec2:DescribeAddresses
+    needed-by: leftover-cloud-resources (public address associations)
+  - action: ec2:DescribeNetworkInterfaces
+    needed-by: leftover-cloud-resources (security group attachments)
+  - action: elasticloadbalancing:DescribeLoadBalancers
+    needed-by: leftover-cloud-resources, aws-public-entry-points
+  - action: elasticloadbalancing:DescribeTargetGroups
+    needed-by: leftover-cloud-resources (load balancer target groups)
+  - action: elasticloadbalancing:DescribeTargetHealth
+    needed-by: leftover-cloud-resources (registered targets)
+  - action: route53:ListHostedZones
+    needed-by: leftover-cloud-resources (DNS inventory scope)
+  - action: route53:ListResourceRecordSets
+    needed-by: leftover-cloud-resources (aliases to load balancers and CloudFront)
+  - action: cloudfront:ListDistributions
+    needed-by: leftover-cloud-resources, aws-public-entry-points
+  - action: tag:GetResources
+    needed-by: leftover-cloud-resources (resources tagged for a hosted cluster)
+  - action: logs:DescribeLogGroups
+    needed-by: api-gateway-access-logs, api-audit-trail (configured delivery group metadata)
+  - action: logs:DescribeLogStreams
+    needed-by: log-access-principals (stream-scoped IAM grants on declared audit groups)
+  - action: events:ListRules
+    needed-by: automated-log-review-coverage (default-bus finding routes)
+  - action: events:ListTargetsByRule
+    needed-by: automated-log-review-coverage (targets on matching rules)
+  - action: cloudwatch:DescribeAlarms
+    needed-by: automated-log-review-coverage (alarm actions and state times)
+  - action: sns:ListSubscriptionsByTopic
+    needed-by: automated-log-review-coverage (receivers on referenced topics)
+  - action: dynamodb:ListTables
+    needed-by: data-store-retention (table inventory)
+  - action: dynamodb:DescribeContinuousBackups
+    needed-by: data-store-retention (point-in-time recovery)
+  - action: rds:DescribeDBClusters
+    needed-by: data-store-retention (cluster backup retention and restore time)
+  - action: rds:DescribeDBInstances
+    needed-by: data-store-retention (standalone database backup retention)
+  - action: s3:ListAllMyBuckets
+    needed-by: data-store-retention (bucket inventory)
+  - action: s3:GetBucketLocation
+    needed-by: data-store-retention (bucket region)
+  - action: s3:GetBucketVersioning
+    needed-by: data-store-retention (versioning state)
+  - action: s3:GetLifecycleConfiguration
+    needed-by: data-store-retention (expiration and noncurrent version rules)
+  - action: backup:ListBackupVaults
+    needed-by: data-store-retention (recovery point scope)
+  - action: backup:ListRecoveryPointsByBackupVault
+    needed-by: data-store-retention (recovery point age and retention)
+
+# running-images can use a separate parameter-scoped ssm:GetParameter grant.
+# The shared role's account-wide action list must not grant that read.
 
 # These actions are granted only on the exact log groups listed for each account
 # and region in the environment definition.
 log-query-actions:
   - action: logs:StartQuery
-    needed-by: cluster-direct-writes, cluster-audit-security-events, gateway-request-authentication
+    needed-by: eks-audit-review, api-gateway-access-logs, api-audit-trail, aws-manual-changes, aws-role verify
   - action: logs:GetQueryResults
-    needed-by: cluster-direct-writes, cluster-audit-security-events, gateway-request-authentication
-
-# The central account's read-only role may assume the archive reader named in private runtime configuration.
-audit-archive-assume-role:
-  action: sts:AssumeRole
-  needed-by: audit-log-protection
-
-# Read one projected execution record by ID from the table configured for this account.
-zoa-execution-read:
-  action: dynamodb:GetItem
-  kms-action: kms:Decrypt
-  needed-by: cluster-direct-writes
+    needed-by: eks-audit-review, api-gateway-access-logs, api-audit-trail, aws-manual-changes, aws-role verify

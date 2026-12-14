@@ -1,0 +1,20 @@
+id: KSI-SCR-MON
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks evaluate updater coverage and open update pull requests, record running image sources and
+  digest pinning, and compare the age of active fixable Inspector findings with the configured
+  deadlines.
+automation: >-
+  Each daily run reads repository trees and update queues, platform cluster metrics, and Inspector
+  package findings, scanner status, and reported EC2 Internet paths.
+validation: >-
+  Tests exercise missing updater coverage, stale pull requests, image inventory gaps, and
+  vulnerability deadlines across assessment categories. Integration verification of aging findings
+  needs enabled scanners and active findings.
+gaps:
+- Enabled scanners and a list of active findings cannot establish which resources were scanned.
+- Suppressed findings, code findings, unfixable vulnerabilities and exposure outside observed EC2
+  paths need separate assessment.
+- Digest-to-scan reconciliation, node vulnerability evidence and dependency vulnerability alerts
+  remain separate.

@@ -1,0 +1,25 @@
+id: findings-resolved-in-time
+title: Finding resolution deadlines and daily runs
+description: Detects open findings beyond their resolution deadlines and gaps in complete daily evidence runs.
+kind: event
+targets: accounts
+account-from: boundary
+frequency: daily
+requirements:
+  - id: KSI-SVC-EIS
+    why: Tracks the age of observed findings and detects gaps in the daily evidence used to verify follow-up.
+limits:
+  - Daily coverage requires one published run with complete evidence for the current inventory, excluding this check. A local register provenance marker counts as a completed development measurement. It does not establish an attested result.
+  - The gap window reaches back to the earliest retained matching run or 365 days, whichever is later. An empty archive has no proof of completed days. Unscheduled or partial runs produce genuine missed-run findings once the gap exceeds the threshold.
+  - Findings use their structured resource key when one is present. Older results without keys are tracked by check, target and rule. Differences in wording or counts cannot establish a resource closure.
+  - Filtered or incomplete runs contribute positive observations. Closure requires a single full run in which the finding is absent. Event findings require a replay covering the original UTC day. A quiet later day cannot close them.
+  - First and last seen use publication times. Reports include open findings and closures in results for the evaluated evidence day. Closure describes absence on re-evaluation. Ticket status, remediation and independent heartbeat evidence require separate sources.
+rules:
+  findings.overdue:
+    kind: violation
+    title: An open finding is past its resolution deadline
+    fix: Investigate the finding, record the follow-up, and verify resolution with complete evidence.
+  findings.missed-runs:
+    kind: violation
+    title: Complete daily runs are missing beyond the tolerated gap
+    fix: Restore daily evidence collection and investigate incomplete target results.

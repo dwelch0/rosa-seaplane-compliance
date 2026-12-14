@@ -1,0 +1,16 @@
+id: KSI-SVC-SIN
+owner: platform-team
+reviewed: false
+measures: >-
+  The data protection check reviews provider assessments for storage encryption, transport controls
+  and public-access restrictions.
+automation: >-
+  Each daily run queries AWS Security Hub for the selected data protection controls in the declared
+  regions.
+validation: >-
+  Tests exercise failed controls and missing assessments. Integration reports retain the applicable
+  provider control evidence for the assessment.
+gaps:
+- Provider settings cover selected services.
+- Hosted cluster encryption, effective permissions, transport probes and required key ownership for
+  individual data stores need separate evidence.

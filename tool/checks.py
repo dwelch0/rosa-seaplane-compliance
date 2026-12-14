@@ -36,11 +36,20 @@ def load(root=ROOT):
             require(isinstance(check.get(field), str) and check[field].strip(), f"missing {field}")
         require(not re.search(r"\b(?:FedRAMP|KSI|NIST)\b", check["title"], re.I), "use a certification-neutral title")
         require(check.get("kind") in {"state", "event"}, "invalid kind")
-        require(check.get("targets") in {"accounts", "repos", "pipelines", "clusters"}, "invalid targets")
+        require(check.get("targets") in {"accounts", "repos", "pipelines", "clusters", "gateways"}, "invalid targets")
+        if "repositories" in check:
+            require(check["targets"] == "repos" and check["repositories"] in ("manifests", "deployment"),
+                    "invalid repository scope")
         if "account" in check:
             account = check["account"]
-            require(check["targets"] == "accounts" and isinstance(account, str)
+            require(check["targets"] in {"accounts", "clusters"} and isinstance(account, str)
                     and re.fullmatch(r"[a-z0-9-]+", account), "invalid logical account scope")
+        if "account-from" in check:
+            require(check["targets"] in {"accounts", "clusters", "gateways"} and "account" not in check
+                    and check["account-from"] in ("metrics", "rate-limit", "boundary"), "invalid account source")
+        if "gateway-scope" in check:
+            require(check["targets"] == "gateways" and check["gateway-scope"] in ("telemetry", "rate-limit", "cluster-api"),
+                    "invalid gateway scope")
         require(isinstance(check.get("limits"), list), "limits must be a list")
         require(isinstance(check.get("timeout-minutes", 30), int) and check.get("timeout-minutes", 30) > 0,
                 "invalid timeout")

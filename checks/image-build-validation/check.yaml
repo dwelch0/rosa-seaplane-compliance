@@ -1,0 +1,28 @@
+id: image-build-validation
+title: Build validation for merged image pins
+description: Checks for successful build and artifact policy results on the source revisions used by changed deployment image pins.
+kind: event
+targets: repos
+repositories: deployment
+frequency: daily
+requirements:
+- id: KSI-CMT-VTD
+  why: Shows whether selected platform image pin changes were backed by source-commit build and artifact-policy validation before merge.
+limits:
+- Covers pull requests merged to the deployment branch during the UTC day and the declared pin paths and keys. The evidence records the total merged pull request count and the observed pin values for pull requests that touch those paths. Direct writes and undeclared pin locations need separate evidence.
+- Resolves a full Konflux source SHA and optional associated digest embedded in a pin. Digest-only and opaque tags need a trusted artifact provenance source. This check does not verify a digest against signed provenance or establish which digest is running.
+- Uses the first parent of an identified merge commit or an unambiguous single-commit change. Other merge shapes affecting declared pins and incomplete source histories produce unresolved evidence.
+- Reads the configured CI publisher and both expected contexts on the exact source SHA. Uses the latest run started before merge for each matching name. Pending, neutral, skipped and failed results do not establish validation. A run missing its start time in the expected publisher and context cannot establish its order relative to the merge.
+rules:
+  builds.missing:
+    kind: violation
+    title: A changed image pin lacks a required validation run
+    fix: Require both configured checks from the expected publisher on the image's source revision before merging the pin.
+  builds.failed:
+    kind: violation
+    title: An image validation check did not succeed before the pin merged
+    fix: Investigate the source revision's build and artifact policy results before merging a replacement pin.
+  builds.unresolved:
+    kind: incomplete
+    title: Part of the image validation evidence could not be established
+    fix: Verify the changed pin, its exact source revision and the complete build history.

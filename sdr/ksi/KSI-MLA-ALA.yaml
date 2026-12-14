@@ -1,0 +1,16 @@
+id: KSI-MLA-ALA
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review potential audit-log read grants against approved principals and log groups. Sign-in
+  path checks review federation providers and authentication settings on public application routes.
+automation: >-
+  Each daily run reads IAM policies, CloudWatch Logs inventories, AWS federation metadata and
+  application load balancer rules. Scoped records identify reviewed log readers and sign-in paths.
+validation: >-
+  Tests exercise exact log-resource intersections, unapproved readers and authentication decisions.
+  Integration verification records the available configuration for each declared target.
+gaps:
+- Evidence of who actually queried a log requires attributed log-read records.
+- Operational query attribution, archive reads, effective conditional permissions and
+  identity-provider behavior require separate evidence.

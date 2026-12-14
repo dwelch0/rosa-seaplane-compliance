@@ -1,47 +1,48 @@
 #!/usr/bin/env python3
+"""Read standing credentials for one account."""
 import os
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from collectors.aws import iam
 from collectors.aws.client import Aws
-from collectors.runtime import CollectionError, mask_account_ids, run
-from lib.day_window import fmt
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import envelope, run
+from lib.day_window import utc_iso
+from tool import environment
 
 
 def collect(target):
+    config = environment.load()
     aws = Aws(os.environ["AWS_PROFILE"])
-    raw = iam.credential_report(aws, tries=int(os.getenv("RSC_CREDENTIAL_REPORT_TRIES", "20")),
-                                wait=float(os.getenv("RSC_CREDENTIAL_REPORT_SLEEP", "3")))
-    principals = iam.credential_report_principals(raw)
-    collection = {"source": "iam-credential-report", "complete": True, "principals_observed": len(principals)}
-    if isinstance(raw.get("GeneratedTime"), str):
-        collection["generated_at"] = raw["GeneratedTime"]
+    report = iam.credential_report(aws, tries=int(os.getenv("RSC_CREDENTIAL_REPORT_TRIES", "20")),
+                                   wait=float(os.getenv("RSC_CREDENTIAL_REPORT_SLEEP", "3")))
+    rows = iam.credential_report_principals(report)
+    roots = [row for row in rows if row["principal_type"] == "root"]
+    if len(roots) != 1:
+        raise iam.ReportError("credential report must contain one root row")
 
-    # The credential report can return not_supported for the root password.
-    root = next(principal for principal in principals if principal["principal_type"] == "root")
-    try:
-        summary = iam.account_summary(aws)
-    except CollectionError as error:
-        collection["root_summary_error"] = mask_account_ids(str(error))
-    else:
-        for key, field in (("AccountPasswordPresent", "console_password_enabled"),
-                           ("AccountAccessKeysPresent", "access_key_present")):
-            value = summary.get(key)
-            if type(value) is int and value >= 0:
-                root[field] = value > 0
-
-    return {
-        "check": os.environ["RSC_CHECK"],
-        "target": target,
-        "target_type": "aws-account",
-        "collected_at": fmt(datetime.now(timezone.utc)),
-        "collection": collection,
-        "principals": principals,
+    summary = iam.account_summary(aws)
+    root = {
+        "access_key_present": bool(summary["AccountAccessKeysPresent"]),
+        "active_access_keys": active_keys(roots[0]),
+        "console_password": bool(summary["AccountPasswordPresent"]),
     }
+    users = [{"name": row["name"], "active_access_keys": active_keys(row),
+              "console_password": row["console_password_enabled"]}
+             for row in rows if row["principal_type"] == "iam-user"]
+    register = read_register(Gh(), config["records"], "exceptions", environment=config["name"], account=target)
+    exceptions = [{key: entry[key] for key in ("id", "subject", "expires")}
+                  for entry in register["entries"] if entry["kind"] == "access-key"]
+    return envelope(target, generated_at=utc_iso(report["GeneratedTime"]), root=root, users=users,
+                    expected={"key_exceptions": exceptions, "provenance": register["provenance"]})
+
+
+def active_keys(row):
+    return sum(key["active"] for key in row["credentials"])
 
 
 if __name__ == "__main__":

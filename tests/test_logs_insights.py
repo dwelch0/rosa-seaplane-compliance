@@ -98,8 +98,9 @@ class Query(unittest.TestCase):
     def test_result_cap_is_reported_even_if_aws_returns_no_next_token(self):
         aws = mock.Mock(call=mock.Mock(side_effect=[STARTED, page(["200", "403"])]))
         with mock.patch.object(logs_insights, "MAX_RESULTS", 2):
-            with self.assertRaisesRegex(logs_insights.LogsInsightsError, "result cap"):
+            with self.assertRaisesRegex(logs_insights.LogsInsightsError, "result cap") as cap:
                 self.run_query(aws)
+        self.assertEqual(cap.exception.rows, [{"status": "200"}, {"status": "403"}])
 
     def test_repeated_pagination_token_is_rejected(self):
         repeated = page(["200"], token="next-page")

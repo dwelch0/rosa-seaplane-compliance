@@ -1,0 +1,20 @@
+id: KSI-MLA-LET
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review AWS audit log settings and configured gateway access logs. The gateway check
+  evaluates destinations, required fields and recorded caller identity. The application audit check
+  compares each recorded forwarding attempt with the corresponding application completion event.
+automation: >-
+  Each daily run reads Security Hub, deployed API Gateway stages and CloudWatch access logs for
+  the completed UTC day. The audit trail check joins those records to Loki application audit
+  events by the gateway-generated extended request ID, then compares caller, method and time.
+validation: >-
+  Tests exercise log format, caller identity, missing and duplicate completion events, mismatched
+  fields and capped results. Integration verification of the full audit join requires the gateway
+  request ID mappings and application completion logging to be deployed.
+gaps:
+- A day with no observed requests needs independent delivery evidence to distinguish silence from loss.
+- A recorded forwarding attempt can fail before the application receives it.
+- Log access, ingestion, retention and the configured time window bound the reconciliation.
+- Hosted cluster audit records and delivery to the protected archive need separate evidence.

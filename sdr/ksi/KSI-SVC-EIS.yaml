@@ -1,0 +1,18 @@
+id: KSI-SVC-EIS
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks compare fixable vulnerability age and open update work with the configured deadlines. The
+  findings history check reports overdue open items and extended gaps in complete daily evidence.
+automation: >-
+  Each daily run reads Inspector scanner and finding data, GitHub update queues, and published run
+  results. The history check requires a complete replay of the original UTC day to close an
+  event finding.
+validation: >-
+  Tests exercise age thresholds, missing vulnerability context, daily evidence gaps and closure
+  rules. Integration verification of remediation deadlines needs enabled scanners and active
+  findings, along with complete run history.
+gaps:
+- Closure means the finding was absent from a complete re-evaluation.
+- Ticket closure, operator triage and remediation quality require independent evidence.
+- The runner groups findings by check, target and rule. Individual resource closure needs stable IDs.

@@ -1,0 +1,17 @@
+id: KSI-CNA-OFA
+owner: platform-team
+reviewed: false
+measures: >-
+  The redundancy check reviews available deployment and StatefulSet replicas, the health of existing
+  disruption budgets and the spread of node capacity across zones.
+automation: >-
+  Each daily run reads metrics for the declared platform clusters. The check looks up node zones in
+  EC2 when node labels are unavailable.
+validation: >-
+  Tests exercise healthy and unhealthy replicas and disruption budgets, single-zone clusters and
+  incomplete observations. Integration runs compared workload and zone observations across both
+  declared cluster targets.
+gaps:
+- Hosted control plane and etcd redundancy require direct cluster evidence.
+- Failover behavior and workload placement need evidence beyond a node-capacity snapshot.
+- An expected workload inventory and periodic resilience exercises need separate evidence.

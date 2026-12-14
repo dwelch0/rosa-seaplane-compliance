@@ -2,74 +2,59 @@ package checks.boundary_scope_complete
 
 import rego.v1
 
-home := {"name": "us-east-1", "declared_clusters": ["test-cluster"], "clusters": ["test-cluster"], "pipelines": ["test-pipeline"], "problems": []}
-outside := {"name": "us-west-2", "declared_clusters": [], "clusters": [], "pipelines": [], "problems": []}
+home := "eu-central-1"
+elsewhere := "eu-west-1"
+location(name) := {"name": name, "region": home}
+inventory := {"name": home, "clusters": ["example-cluster"], "pipelines": ["example-pipeline"]}
 
-input_from(regions, statuses) := {
+base := {
 	"check": "boundary-scope-complete",
-	"account_matches_snapshot": true,
-	"declared_regions": ["us-east-1"],
-	"declared_pipelines": ["test-pipeline"],
-	"region_status": statuses,
-	"regions": regions,
-	"problems": [],
+	"target": "example",
+	"opted_in_regions": [home],
+	"regions": [inventory],
+	"accounts": ["example"],
+	"expected": {
+		"regions": [home, elsewhere],
+		"clusters": [location("example-cluster")],
+		"pipelines": [location("example-pipeline")],
+		"accounts": ["example"],
+	},
 }
 
-standard_statuses := [
-	{"name": "us-east-1", "opt_in": "opt-in-not-required"},
-	{"name": "us-west-2", "opt_in": "opt-in-not-required"},
-]
-
-test_default_enabled_regions_without_deployments_are_informational if {
-	result := deny with input as input_from([home, outside], standard_statuses)
-	count(result) == 0
+rules(overrides) := result if {
+	denials := deny with input as object.union(base, overrides)
+	result := {id |
+		some denial in denials
+		id := regex.find_all_string_submatch_n(`\[rule: ([^\]]+)\]$`, denial, 1)[0][1]
+	}
 }
 
-test_deployments_in_other_regions_fail_even_if_pipeline_name_is_declared if {
-	out := object.union(outside, {"clusters": ["unexpected-cluster"], "pipelines": ["test-pipeline"]})
-	result := deny with input as input_from([home, out], standard_statuses)
-	count(result) == 2
-	some msg in result
-	endswith(msg, "[rule: boundary.pipeline-undeclared]")
+test_only_undeclared_explicit_region_opt_in_is_denied if {
+	rules({}) == set()
+	rules({"opted_in_regions": [home, "eu-south-1"]}) == {"boundary.region-undeclared"}
 }
 
-test_explicit_opt_in_survives_incomplete_deployment_evidence if {
-	statuses := array.concat(standard_statuses, [{"name": "ap-south-2", "opt_in": "opted-in"}])
-	out := object.union(outside, {"clusters": null, "problems": ["cluster inventory unavailable"]})
-	result := deny with input as input_from([home, out], statuses)
-	count(result) == 2
-	some msg in result
-	endswith(msg, "[rule: boundary.region-undeclared]")
+test_cluster_location_must_match_declaration if {
+	rules({}) == set()
+	wrong := {"name": elsewhere, "clusters": ["example-cluster"], "pipelines": []}
+	home_pipelines := object.union(inventory, {"clusters": []})
+	rules({"regions": [home_pipelines, wrong]}) == {"boundary.cluster-undeclared", "boundary.cluster-missing"}
 }
 
-test_confirmed_empty_declared_inventory_fails if {
-	empty := object.union(home, {"clusters": [], "pipelines": []})
-	result := deny with input as input_from([empty, outside], standard_statuses)
-	count(result) == 2
-	some msg in result
-	endswith(msg, "[rule: boundary.pipeline-missing]")
+test_pipeline_location_must_match_declaration if {
+	rules({}) == set()
+	wrong := {"name": elsewhere, "clusters": [], "pipelines": ["example-pipeline"]}
+	home_clusters := object.union(inventory, {"pipelines": []})
+	rules({"regions": [home_clusters, wrong]}) == {"boundary.pipeline-undeclared", "boundary.pipeline-missing"}
 }
 
-test_unknown_declared_inventory_has_no_missing_deployment_finding if {
-	unreadable := object.union(home, {"clusters": null, "pipelines": null, "problems": ["unknown inventories"]})
-	result := deny with input as input_from([unreadable, outside], standard_statuses)
-	count(result) == 1
-	some msg in result
-	endswith(msg, "[rule: boundary.evidence-unverified]")
+test_missing_declared_region_keeps_missing_resource_findings if {
+	empty := {"name": elsewhere, "clusters": [], "pipelines": []}
+	rules({"regions": [empty]}) == {"boundary.cluster-missing", "boundary.pipeline-missing"}
+	rules({}) == set()
 }
 
-test_account_identity_mismatch_fails if {
-	wrong := object.union(input_from([], null), {"account_matches_snapshot": false})
-	result := deny with input as wrong
-	count(result) == 1
-	some msg in result
-	endswith(msg, "[rule: boundary.account-mismatch]")
-}
-
-test_declared_disabled_region_fails if {
-	statuses := [{"name": "us-east-1", "opt_in": "not-opted-in"}]
-	result := deny with input as input_from([], statuses)
-	count(result) == 1
-	some msg in result
-	endswith(msg, "[rule: boundary.region-unavailable]")
+test_discovered_snapshot_account_must_be_declared if {
+	rules({}) == set()
+	rules({"accounts": ["example", "unexpected"]}) == {"boundary.account-undeclared"}
 }

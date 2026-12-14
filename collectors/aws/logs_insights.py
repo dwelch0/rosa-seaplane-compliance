@@ -15,6 +15,14 @@ class LogsInsightsError(CollectionError):
     pass
 
 
+class LogsInsightsRowLimit(LogsInsightsError):
+    """The result cap was reached after these rows were collected."""
+
+    def __init__(self, rows):
+        super().__init__("Logs Insights query reached the result cap; narrow the window")
+        self.rows = rows
+
+
 def _call(aws, region, operation, *args):
     try:
         response = aws.call("logs", operation, *args, "--region", region, "--no-paginate", region=region)
@@ -89,7 +97,7 @@ def query(aws, *, region, log_group, start, end, expression, aggregate=False, ti
                 raise LogsInsightsError("Logs Insights returned invalid query statistics")
         rows.extend(_rows(page))
         if len(rows) >= MAX_RESULTS:
-            raise LogsInsightsError("Logs Insights query reached the result cap; narrow the window")
+            raise LogsInsightsRowLimit(rows)
         token = page.get("nextToken")
         if token is None:
             break

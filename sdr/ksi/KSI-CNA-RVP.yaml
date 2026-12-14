@@ -1,0 +1,16 @@
+id: KSI-CNA-RVP
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review the configured rate protections on public endpoints and look for limiter fail-open
+  alerts and disabled rate limiters on running pods.
+automation: >-
+  Each daily run reads deployed API Gateway and WAF settings and routes. The telemetry path reads
+  the current alert rules and the completed UTC day of ruler and pod observations.
+validation: >-
+  Tests exercise rate policy coverage, missing observations and failed ruler evaluations.
+  Integration runs verify which stages, rules and pod metrics were observed.
+gaps:
+- The endpoint check recognizes specified route throttling and verified blocking WAF configurations.
+- The metrics check cannot independently attribute writers or exercise the protected endpoint.
+- Protection effectiveness needs an active traffic test.

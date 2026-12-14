@@ -1,0 +1,31 @@
+id: aws-audit-logging
+title: AWS audit logging controls
+description: Evaluates Security Hub assessments of AWS audit logging, log protection and trail-change alarms.
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CMT-LMC
+  why: Checks whether an active multi-region trail covers management changes and has a trail-configuration alarm.
+- id: KSI-MLA-LET
+  why: Checks logging settings for AWS API, network, load balancer and cluster activity.
+- id: KSI-MLA-OSM
+  why: Checks whether CloudTrail sends logs to CloudWatch Logs and uses encryption and file validation.
+limits:
+- Covers only the listed controls and the AWS regions declared for the environment. It evaluates service settings rather than verifying that individual log events arrive.
+- CloudWatch.5 may have no assessment when only an organization trail is configured. This leaves alarm coverage incomplete.
+- Does not independently inspect archive bucket permissions, retention, object locks or trail digest validation. CloudTrail.4 checks only whether validation is configured.
+- Uses the source's active findings. Finding update time is retained for review. Assessment freshness is not graded until evaluation cadence is verified.
+rules:
+  controls.not-enabled:
+    kind: incomplete
+    title: A required Security Hub control is disabled
+    fix: Enable the listed control in the assessed region.
+  controls.not-assessed:
+    kind: incomplete
+    title: A required Security Hub assessment is unavailable
+    fix: Check the control's recording prerequisites and review its assessment in Security Hub.
+  controls.failed:
+    kind: violation
+    title: A required Security Hub control failed
+    fix: Review the control and failing resource in Security Hub.

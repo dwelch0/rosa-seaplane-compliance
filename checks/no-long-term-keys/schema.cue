@@ -1,28 +1,26 @@
-// Shape of the evidence no-long-term-keys is evaluated against: the credentials
-// each principal holds in one target (an AWS account today), as collected by
-// collect. Matches fixtures/.
-check:        string
-collected_at: string
-// Logical name of the target (e.g. "regional"), never an account ID.
-target:      string
-target_type: string
-collection: {
-	// Whether the credential report was read. The policy also checks the required fields.
-	complete:             bool
-	source:               string
-	generated_at?:        string
-	root_summary_error?:  string
-	principals_observed?: int & >=0
+import "time"
+
+check:        "no-long-term-keys"
+target:       string & !=""
+collected_at: time.Time
+generated_at: time.Time
+root:         #Root
+users: [...#User]
+expected: {
+	key_exceptions: [...{id: #Text, subject: #Text, expires: #Text}]
+	provenance: {...}
 }
-principals: [...{
-	principal_type:            string
-	name:                      string
-	console_password_enabled?: bool
-	// Root only. This includes inactive keys.
-	access_key_present?: bool
-	credentials: [...{
-		credential_type: string
-		long_term:       bool
-		active:          bool
-	}]
-}]
+
+#Text: string & !=""
+
+#Root: {
+	access_key_present: bool
+	active_access_keys: int & >=0 & <=2
+	console_password:   bool
+}
+
+#User: {
+	name:               string & !=""
+	active_access_keys: int & >=0 & <=2
+	console_password:   bool
+}

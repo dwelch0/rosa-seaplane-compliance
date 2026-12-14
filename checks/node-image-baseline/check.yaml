@@ -1,0 +1,36 @@
+id: node-image-baseline
+title: Running node image and launch baseline
+description: Checks running cluster nodes against their applied image configuration, launch age, metadata hop limit and role grants for interactive sessions.
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+  - id: KSI-CMT-RMV
+    why: Compares running node images with the image pin from the provisioning revision or the declared fallback image families.
+  - id: KSI-CNA-DFP
+    why: Evaluates default metadata reachability and interactive session grants on running node roles.
+  - id: KSI-SVC-ACM
+    why: Detects running nodes that differ from the image and replacement-age baseline.
+limits:
+  - Covers running instances with Kubernetes cluster, node pool, node group or hosted control plane slot tags across enabled regions. Counts other running instances separately. It cannot identify nodes whose ownership tags are entirely missing.
+  - Compares the configured image field at the cluster's most recent successful provisioning receipt. Active launch-template drift, environment overrides and image signatures require separate evidence.
+  - This check measures age since EC2 launch. Image creation time is retained for review. The metadata test evaluates the hop limit.
+  - Role statements describe possible session grants and account for unconditional all-resource denies in the identity policy. Conditions, scoped denies, session boundaries and agent availability require separate evidence.
+  - An active, scoped image exception applies only to the exact image ID and only to the image rule.
+rules:
+  nodes.unapproved-image:
+    kind: violation
+    title: A running node uses an image outside its approved baseline
+    fix: Reconcile the node's cluster membership and running image with the applied provisioning baseline.
+  nodes.metadata-hop-limit:
+    kind: violation
+    title: A running node allows a metadata hop limit above one
+    fix: Require a metadata hop limit of one in the node's launch configuration.
+  nodes.too-old:
+    kind: violation
+    title: A running node exceeds its configured replacement age
+    fix: Review and replace the node within the declared rotation window.
+  nodes.interactive-session-role:
+    kind: violation
+    title: A node role has identity policy grants for interactive sessions
+    fix: Review and remove unneeded session grants from the node role.

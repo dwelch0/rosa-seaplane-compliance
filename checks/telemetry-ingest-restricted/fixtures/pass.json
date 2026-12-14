@@ -1,62 +1,26 @@
 {
   "check": "telemetry-ingest-restricted",
-  "target": "regional",
-  "collected_at": "2026-01-02T03:04:05Z",
-  "register": {
-    "repository": "example/private-records",
-    "path": "compliance/registers/entry-points.yaml",
-    "branch": "main",
-    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  "target": "example",
+  "collected_at": "2026-01-03T00:00:00Z",
+  "expected": {
+    "provenance": {
+      "local": true,
+      "file": "entry-points.yaml"
+    }
   },
-  "problems": [],
-  "stages": [
+  "gateways": [
     {
-      "name": "example-region/gateway/default",
-      "routes": [
-        {
-          "kind": "metrics",
-          "observed": true,
-          "authenticated": true,
-          "writer_scope": {
-            "mode": "bounded",
-            "roles": [
-              "example-writer"
-            ]
-          },
-          "tenant_mapping": {
-            "mode": "fixed",
-            "tenant": "example-tenant"
-          },
-          "approved": [
-            {
-              "role": "example-writer",
-              "tenant": "example-tenant"
-            }
-          ]
-        },
-        {
-          "kind": "logs",
-          "observed": true,
-          "authenticated": true,
-          "writer_scope": {
-            "mode": "bounded",
-            "roles": [
-              "example-writer"
-            ]
-          },
-          "tenant_mapping": {
-            "mode": "fixed",
-            "tenant": "example-tenant"
-          },
-          "approved": [
-            {
-              "role": "example-writer",
-              "tenant": "example-tenant"
-            }
-          ]
-        }
-      ]
+      "name": "example-gateway",
+      "routes": [{"path": "/write", "method": "POST", "resource": "api/test-stage/POST/write", "authorization": [["identity"]], "uri": "https://sink.example.invalid/api", "integration_type": "http", "tenant_sources": ["'reviewed-tenant'"], "integration_path": "/api"}],
+      "statements": [{"effect": "deny", "principals": ["*"], "not_principal": false, "actions": ["invoke"], "not_action": false, "resources": ["api/*/POST/write"], "not_resource": false, "conditions": [{"comparison": "not-equal", "attribute": "identity", "values": ["role/reviewed-ingestion"]}]}],
+      "expected": {
+        "write_paths": [
+          "/write"
+        ],
+        "assignments": [{"name": "example-*", "tags": {}, "writers": {"/write": ["role/reviewed-ingestion"]}}]
+      },
+      "api": "example-gateway",
+      "tags": {}
     }
   ]
 }

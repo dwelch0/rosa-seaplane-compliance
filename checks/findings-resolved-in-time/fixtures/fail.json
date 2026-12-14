@@ -1,0 +1,24 @@
+{
+  "check": "findings-resolved-in-time",
+  "target": "example-account",
+  "collected_at": "2026-01-09T03:00:00Z",
+  "covers_date": "2026-01-08",
+  "findings": [
+    {
+      "check": "example-source",
+      "target": "example-account",
+      "rule": "example.resource",
+      "kind": "violation",
+      "resource_key": "example-resource",
+      "event_day": null,
+      "first_seen": "2026-01-01T04:00:00Z",
+      "last_seen": "2026-01-02T03:00:00Z",
+      "closed_at": null
+    }
+  ],
+  "missing": [{"first_day": "2026-01-05", "last_day": "2026-01-08", "days": 4}],
+  "expected": {
+    "deadline_days": {"violation": 7, "incomplete": 3},
+    "missed_run_days": 3
+  }
+}

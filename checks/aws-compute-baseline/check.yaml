@@ -1,0 +1,28 @@
+id: aws-compute-baseline
+title: AWS compute baseline controls
+description: Evaluates Security Hub assessments of instance metadata, container isolation and supported runtime versions.
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-DFP
+  why: Checks instance metadata requirements and declared container privilege, user and isolation settings.
+limits:
+- Covers the listed controls and the AWS regions declared for the environment. The container controls assess task definitions
+  rather than process state.
+- Host configuration, standalone workload behavior and privileges outside the listed compute controls require separate evidence.
+- Uses the source's active findings. Finding update time is retained for review. Assessment freshness is not graded until
+  evaluation cadence is verified.
+rules:
+  controls.not-enabled:
+    kind: incomplete
+    title: A required Security Hub control is disabled
+    fix: Enable the listed control in the assessed region.
+  controls.not-assessed:
+    kind: incomplete
+    title: A required Security Hub assessment is unavailable
+    fix: Check the control's recording prerequisites and review its assessment in Security Hub.
+  controls.failed:
+    kind: violation
+    title: A required Security Hub control failed
+    fix: Review the control and failing resource in Security Hub.

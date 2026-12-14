@@ -1,0 +1,30 @@
+- id: EC2.2
+  scope: resource
+  measures: VPC default security groups have no inbound or outbound rules.
+- id: EC2.9
+  scope: resource
+  measures: EC2 instances have no public IPv4 address.
+- id: EC2.15
+  scope: resource
+  measures: VPC subnets disable automatic assignment of public IP addresses.
+- id: EC2.18
+  scope: resource
+  measures: Security groups allow unrestricted ingress only on the control's authorized ports.
+- id: EC2.19
+  scope: resource
+  measures: Security groups disallow unrestricted ingress to the control's high-risk ports.
+- id: EC2.21
+  scope: resource
+  measures: Network ACLs restrict internet ingress to the default SSH and RDP ports.
+- id: EC2.25
+  scope: resource
+  measures: EC2 launch templates do not assign public IPs to network interfaces.
+- id: EKS.1
+  scope: resource
+  measures: EKS clusters have no publicly accessible endpoint.
+- id: ELB.4
+  scope: resource
+  measures: Application Load Balancers drop requests with invalid HTTP header fields.
+- id: ELB.12
+  scope: resource
+  measures: Application Load Balancers use defensive or strictest desync mitigation.

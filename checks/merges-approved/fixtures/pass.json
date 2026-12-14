@@ -1,150 +1,51 @@
 {
   "check": "merges-approved",
-  "repository": "openshift-online/rosa-seaplane",
-  "base_ref": "main",
-  "covers_date": "2026-09-25",
-  "window": {
-    "start": "2026-09-25T00:00:00Z",
-    "end": "2026-09-26T00:00:00Z"
-  },
-  "branch_protected": true,
-  "check_runs_readable": true,
+  "target": "example/project",
+  "branch": "main",
+  "collected_at": "2026-02-02T03:00:00Z",
+  "covers_date": "2026-02-01",
+  "direct_pushes": [],
   "required_contexts": [
-    "ci/build",
-    "ci/lint"
+    "verify"
   ],
   "pull_requests": [
     {
-      "number": 201,
-      "merged_at": "2026-09-25T09:00:00Z",
-      "author": "alice",
-      "author_is_bot": false,
-      "automated_change": {
-        "author_allowlisted": false,
-        "gate_defined": false,
-        "gate_labels_present": true,
-        "merged_by_merge_automation": true,
-        "all_commits_by_author": true
-      },
-      "merged_by": "openshift-merge-bot",
-      "approved_by": [
-        "bob"
-      ],
-      "approval_sources": [
-        "github-review"
-      ],
-      "history_truncated": false,
-      "status_check_state": "PENDING",
-      "required_checks": [
+      "number": 1,
+      "author": "example-author",
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "merged_by": "example-integrator",
+      "merged_at": "2026-02-01T10:00:00Z",
+      "reviews": [
         {
-          "context": "ci/build",
-          "result": "success"
-        },
-        {
-          "context": "ci/lint",
-          "result": "success"
+          "reviewer": "example-reviewer",
+          "state": "approved",
+          "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "human": true,
+          "could_push": true
         }
       ],
-      "checks_complete": true
-    },
-    {
-      "number": 202,
-      "merged_at": "2026-09-25T10:00:00Z",
-      "author": "carol",
-      "author_is_bot": false,
-      "automated_change": {
-        "author_allowlisted": false,
-        "gate_defined": false,
-        "gate_labels_present": true,
-        "merged_by_merge_automation": true,
-        "all_commits_by_author": true
-      },
-      "merged_by": "openshift-merge-bot",
-      "approved_by": [
-        "dave"
-      ],
-      "approval_sources": [
-        "prow"
-      ],
-      "history_truncated": false,
-      "status_check_state": "PENDING",
-      "required_checks": [
+      "approvals_complete": true,
+      "statuses": [
         {
-          "context": "ci/build",
-          "result": "success"
-        },
-        {
-          "context": "ci/lint",
-          "result": "success"
+          "context": "verify",
+          "state": "success"
         }
       ],
-      "checks_complete": true
-    },
-    {
-      "number": 203,
-      "merged_at": "2026-09-25T11:00:00Z",
-      "author": "erin",
-      "author_is_bot": false,
-      "automated_change": {
-        "author_allowlisted": false,
-        "gate_defined": false,
-        "gate_labels_present": true,
-        "merged_by_merge_automation": true,
-        "all_commits_by_author": true
-      },
-      "merged_by": "openshift-merge-bot",
-      "approved_by": [
-        "frank",
-        "gina"
-      ],
-      "approval_sources": [
-        "github-review",
-        "prow"
-      ],
-      "history_truncated": false,
-      "status_check_state": "PENDING",
-      "required_checks": [
-        {
-          "context": "ci/build",
-          "result": "success"
-        },
-        {
-          "context": "ci/lint",
-          "result": "success"
-        }
-      ],
-      "checks_complete": true
-    },
-    {
-      "number": 204,
-      "merged_at": "2026-09-25T12:00:00Z",
-      "author": "dep-bot",
-      "author_is_bot": true,
-      "automated_change": {
-        "author_allowlisted": true,
-        "gate_defined": true,
-        "gate_labels_present": true,
-        "merged_by_merge_automation": true,
-        "all_commits_by_author": true
-      },
-      "merged_by": "merge-bot",
-      "approved_by": [],
-      "approval_sources": [],
-      "history_truncated": false,
-      "status_check_state": "PENDING",
-      "required_checks": [
-        {
-          "context": "ci/build",
-          "result": "success"
-        },
-        {
-          "context": "ci/lint",
-          "result": "success"
-        }
-      ],
-      "checks_complete": true
+      "statuses_readable": true,
+      "label_approval": {
+        "reviewers": [],
+        "review_labeler": "",
+        "approval_labeler": ""
+      }
     }
   ],
-  "collected_at": "2026-10-01T00:00:00Z",
-  "target": "openshift-online/rosa-seaplane"
+  "expected": {
+    "automation": {
+      "exemption_approved": false,
+      "bots": [],
+      "known_bots": []
+    },
+    "labeler": "example-labeler[bot]"
+  },
+  "incomplete": []
 }

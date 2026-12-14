@@ -1,0 +1,47 @@
+{
+  "check": "log-access-principals",
+  "target": "example",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "groups": [
+    {
+      "region": "us-east-1",
+      "group": "/example/audit",
+      "listed_streams": 0,
+      "intersections": [
+        {
+          "action": "logs:filterlogevents",
+          "allow": [
+            "example-policy"
+          ],
+          "deny": [],
+          "resources": 1
+        }
+      ]
+    }
+  ],
+  "principals": [
+    {
+      "principal": "iam:role/example-reader",
+      "policies": [
+        "example-policy"
+      ],
+      "boundary": null
+    }
+  ],
+  "excluded_service_linked_roles": 1,
+  "expected": {
+    "readers": [
+      {
+        "principal": "iam:role/example-reader",
+        "region": "us-east-1",
+        "groups": [
+          "/example/audit"
+        ]
+      }
+    ],
+    "provenance": {
+      "local": true,
+      "file": "privileged-access.yaml"
+    }
+  }
+}

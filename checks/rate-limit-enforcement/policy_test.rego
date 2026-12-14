@@ -2,67 +2,67 @@ package checks.rate_limit_enforcement
 
 import rego.v1
 
-reference := {
-	"region": "us-east-1",
-	"rules": [{"name": name, "health": "ok"} | some name in {"fail-open", "denial", "pod-denial"}],
-	"expected_pods": 2,
-	"observed_pods": 2,
-	"missing_pods": 0,
-	"requests": 30,
-	"observed_firing": false,
-	"coverage_minutes": 1440,
-	"fail_open_seconds": 0,
-	"problems": [],
+rule := {"name": "example-alert", "health": "ok", "last_error": ""}
+evaluation := {"interval_seconds": 60, "age_samples": 1440, "failure_samples": 1440,
+	"oldest_seconds": 14, "newest_seconds": 2, "highest_failure_delta": 0}
+scope := {"rules": [rule], "alert_peak": 0, "running_pods": ["api-one"],
+	"enabled": [{"pod": "api-one", "value": 1}],
+	"evaluation": evaluation, "expected": {"rules": ["example-alert"], "alert": "example-alert", "evaluation_samples": 1440}}
+base := {"check": "rate-limit-enforcement", "target": "example", "observations": [scope]}
+
+result(changes) := denials if {
+	ev := object.union(base, {"observations": [object.union(scope, changes)]})
+	denials := deny with input as ev
 }
 
-doc(region) := {"check": "rate-limit-enforcement", "regions": [region]}
-
-test_covered_day_passes if {
-	result := deny with input as doc(reference)
-	count(result) == 0
+has(denials, rule_id) if {
+	some msg in denials
+	endswith(msg, sprintf("[rule: %s]", [rule_id]))
 }
 
-test_five_minute_fail_open_remains_violation_with_partial_evidence if {
-	result := deny with input as doc(object.union(reference, {"fail_open_seconds": 300, "coverage_minutes": 1280}))
-	count(result) == 2
-	some finding in result
-	endswith(finding, "[rule: rate-limit.fail-open]")
+test_observed_healthy_rule_passes if {
+	count(result({})) == 0
 }
 
-test_missing_pod_or_traffic_is_incomplete if {
-	some change in [{"missing_pods": 1}, {"requests": 0}, {"expected_pods": 0}]
-	result := deny with input as doc(object.union(reference, change))
-	count(result) == 1
-	some finding in result
-	endswith(finding, "[rule: rate-limit.evidence-unverified]")
+test_rule_requires_both_health_and_no_last_error if {
+	err := object.union(rule, {"last_error": "query failed"})
+	bad := object.union(rule, {"health": "err"})
+	has(result({"rules": [err]}), "rate-limit.rule-unhealthy")
+	has(result({"rules": [bad]}), "rate-limit.rule-unhealthy")
+	has(result({"rules": []}), "rate-limit.rule-unhealthy")
+	not has(result({}), "rate-limit.rule-unhealthy")
 }
 
-test_unhealthy_rule_violation if {
-	rules := [{"name": "alert", "health": "err"}, reference.rules[0], reference.rules[1]]
-	result := deny with input as doc(object.union(reference, {"rules": rules}))
-	count(result) == 1
-	some finding in result
-	endswith(finding, "[rule: rate-limit.rule-unhealthy]")
+test_recorded_firing_fails if {
+	has(result({"alert_peak": 1}), "rate-limit.fail-open-fired")
+	not has(result({}), "rate-limit.fail-open-fired")
 }
 
-middleware := {"disabled_pods": 0, "bypasses": {"disabled": 0, "exempt": 0, "missing_identity": 0}}
-
-test_idle_day_with_scraped_middleware_and_empty_gateway_passes if {
-	result := deny with input as doc(object.union(reference, {"requests": 0, "gateway_requests": 0, "middleware": middleware}))
-	count(result) == 0
+test_quiet_day_can_pass_with_proven_ruler_history if {
+	count(result({"alert_peak": null})) == 0
 }
 
-test_traffic_with_no_limiter_requests_requires_review if {
-	result := deny with input as doc(object.union(reference, {"requests": 0, "gateway_requests": 1, "middleware": middleware}))
-	count(result) == 1
-	some finding in result
-	endswith(finding, "[rule: rate-limit.evidence-unverified]")
+test_missing_stale_or_failed_evaluations_do_not_prove_a_quiet_day if {
+	every gap in [{"age_samples": 1439}, {"failure_samples": 1439}, {"interval_seconds": null},
+		{"oldest_seconds": 61}, {"newest_seconds": -1}, {"highest_failure_delta": 1}] {
+		has(result({"alert_peak": null, "evaluation": object.union(evaluation, gap)}), "rate-limit.no-telemetry")
+	}
 }
 
-test_disabled_middleware_is_a_violation if {
-	status := object.union(middleware, {"disabled_pods": 1})
-	result := deny with input as doc(object.union(reference, {"middleware": status}))
-	count(result) == 1
-	some finding in result
-	endswith(finding, "[rule: rate-limit.disabled]")
+test_recorded_firing_preserves_finding_with_incomplete_ruler_history if {
+	denials := result({"alert_peak": 1, "evaluation": object.union(evaluation, {"age_samples": 0})})
+	has(denials, "rate-limit.fail-open-fired")
+	has(denials, "rate-limit.no-telemetry")
+}
+
+test_running_pod_must_have_enablement_series if {
+	has(result({"enabled": [{"pod": "unrelated", "value": 1}]}), "rate-limit.no-telemetry")
+	has(result({"running_pods": []}), "rate-limit.no-telemetry")
+	not has(result({}), "rate-limit.no-telemetry")
+}
+
+test_disabled_running_pod_fails if {
+	has(result({"enabled": [{"pod": "api-one", "value": 0}]}), "rate-limit.disabled")
+	not has(result({"enabled": [{"pod": "unrelated", "value": 0}]}), "rate-limit.disabled")
+	not has(result({}), "rate-limit.disabled")
 }

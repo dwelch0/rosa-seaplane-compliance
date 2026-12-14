@@ -1,50 +1,51 @@
-import "time"
+import clock "time"
 
-#Provenance: {
+check:        "privileged-role-assumptions"
+target:       string & !=""
+collected_at: clock.Time
+covers_date:  string & =~"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+regions: [#Text, ...#Text]
+roles: [#Text]: {arn: #Text, policy_ids: [...#Text]}
+policies: [#Text]: [...#Statement]
+assumptions: [...#Session]
+expected: #Expected
+incomplete: [...string]
+
+#Text: string & !=""
+#Statement: {
+	effect: "Allow" | "Deny"
+	actions: [...#Text]
+	action_count: int & >0
+	not_action: bool
+	resources: [...#Text]
+	not_resource: bool
+	conditional: bool
+}
+#Session: {
+	role:             string
+	caller:           #Text
+	caller_type:      string
+	source_identity:  null | string
+	duration_seconds: null | (int & >0)
+	time:             clock.Time
+	region:           string
+	event_id:         string
+}
+#Expected: {
+	approved: [...#Approval]
+	threshold_seconds: int & >0
+	provenance:        #Provenance
+}
+#Approval: {
+	role:   string
+	region: null | string
+	callers: [...string]
+	session_limit_seconds: int & >0
+}
+#Provenance: {local: true, file: string} | {
 	repository: string
 	path:       string
 	branch:     string
 	revision:   string
 	blob:       string
 }
-
-check:          "privileged-role-assumptions"
-target:         string
-collected_at:   time.Time
-covers_date:    string
-window:         {start: time.Time, end: time.Time}
-scope_verified: bool
-baseline:       null | #Provenance
-paths: [...{
-	id:        string
-	role_id:   string
-	actor_id:  string
-	path:      "just-in-time" | "pipeline"
-	starts:    time.Time
-	expires:   time.Time
-	reference: string
-}]
-roles: [...{
-	id:           string
-	name:         string
-	last_used_at: null | time.Time
-	classified:   bool
-	problems:     [...string]
-}]
-assumptions: [...{
-	id:                string
-	role_id:           string
-	actor_id:          null | string
-	region:            string
-	issued_at:         time.Time
-	expires_at:        null | time.Time
-	duration_seconds:  null | (int & >0)
-	duration_evidence: null | "expiration" | "request" | "default" | "upper-bound"
-	role_verified:     bool
-	problems:          [...string]
-}]
-scans: [...{
-	region:   string
-	problems: [...string]
-}]
-problems: [...string]

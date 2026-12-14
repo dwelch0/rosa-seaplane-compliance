@@ -6,85 +6,72 @@ applies if input.check == "rate-limit-enforcement"
 
 with_rule(id, text) := sprintf("%s [rule: %s]", [text, id])
 
-deny contains msg if {
-	applies
-	some region in input.regions
-	some rule in region.rules
-	rule.health in {"missing", "err", "error"}
-	msg := with_rule("rate-limit.rule-unhealthy", sprintf("%s: alert rule %s is %s", [region.region, rule.name, rule.health]))
-}
-
-fail_open(region) if region.observed_firing == true
-
-fail_open(region) if {
-	is_number(region.fail_open_seconds)
-	region.fail_open_seconds >= 300
-}
-
-disabled(region) if region.middleware.disabled_pods > 0
-
-disabled(region) if region.middleware.bypasses.disabled > 0
+matching_rules(observed, name) := [rule | some rule in observed.rules; rule.name == name]
 
 deny contains msg if {
 	applies
-	some region in input.regions
-	disabled(region)
-	msg := with_rule("rate-limit.disabled", sprintf("%s: a platform API pod reported a disabled limiter", [region.region]))
+	some observed in input.observations
+	some name in observed.expected.rules
+	count(matching_rules(observed, name)) == 0
+	msg := with_rule("rate-limit.rule-unhealthy", sprintf("%s: rule %s is missing", [input.target, name]))
+}
+
+unhealthy(rule) if rule.health != "ok"
+unhealthy(rule) if rule.last_error != ""
+
+deny contains msg if {
+	applies
+	some observed in input.observations
+	some name in observed.expected.rules
+	some rule in matching_rules(observed, name)
+	unhealthy(rule)
+	msg := with_rule("rate-limit.rule-unhealthy", sprintf("%s: rule %s has health %s and last error %q", [input.target, name, rule.health, rule.last_error]))
 }
 
 deny contains msg if {
 	applies
-	some region in input.regions
-	some reason in {"missing_identity", "exempt"}
-	region.middleware.bypasses[reason] > 0
-	msg := with_rule("rate-limit.evidence-unverified", sprintf("%s: limiter bypass outcome %s requires authorization review", [region.region, reason]))
+	some observed in input.observations
+	observed.alert_peak == 1
+	msg := with_rule("rate-limit.fail-open-fired", sprintf("%s: %s fired during the UTC day", [input.target, observed.expected.alert]))
 }
 
 deny contains msg if {
 	applies
-	some region in input.regions
-	fail_open(region)
-	msg := with_rule("rate-limit.fail-open", sprintf("%s: fail-open alert or a sustained fail-open ratio was observed", [region.region]))
+	some observed in input.observations
+	some sample in observed.enabled
+	sample.pod in observed.running_pods
+	sample.value == 0
+	msg := with_rule("rate-limit.disabled", sprintf("%s: running pod %s reported a disabled limiter", [input.target, sample.pod]))
+}
+
+evaluation_complete(observed) if {
+	eval := observed.evaluation
+	eval.interval_seconds != null
+	eval.age_samples == observed.expected.evaluation_samples
+	eval.failure_samples == observed.expected.evaluation_samples
+	eval.newest_seconds >= 0
+	eval.oldest_seconds <= eval.interval_seconds
+	eval.highest_failure_delta == 0
+}
+
+missing_telemetry contains "ruler history does not prove evaluation throughout the UTC day without failures" if {
+	some observed in input.observations
+	not evaluation_complete(observed)
+}
+
+missing_telemetry contains "no running pod series" if {
+	some observed in input.observations
+	count(observed.running_pods) == 0
+}
+
+missing_telemetry contains sprintf("running pod %s has no enablement series", [pod]) if {
+	some observed in input.observations
+	some pod in observed.running_pods
+	not pod in {sample.pod | some sample in observed.enabled}
 }
 
 deny contains msg if {
 	applies
-	some region in input.regions
-	some problem in region.problems
-	msg := with_rule("rate-limit.evidence-unverified", sprintf("%s: %s", [region.region, problem]))
-}
-
-observed_traffic(region) if region.requests >= 1
-
-observed_traffic(region) if {
-	is_object(region.middleware)
-	region.requests == 0
-	region.gateway_requests == 0
-}
-
-sufficient_window(region) if {
-	count(region.rules) == 3
-	every rule in region.rules {
-		rule.health in {"ok", "missing", "err", "error"}
-	}
-	is_number(region.expected_pods)
-	region.expected_pods > 0
-	region.missing_pods == 0
-	is_number(region.requests)
-	observed_traffic(region)
-	region.coverage_minutes == 1440
-	is_boolean(region.observed_firing)
-}
-
-deny contains msg if {
-	applies
-	some region in input.regions
-	not sufficient_window(region)
-	msg := with_rule("rate-limit.evidence-unverified", sprintf("%s: incomplete day with %v requests observed by the limiter, %v expected pods missing limiter samples, and %v of 1440 ratio samples", [region.region, region.requests, region.missing_pods, region.coverage_minutes]))
-}
-
-deny contains msg if {
-	applies
-	count(input.regions) == 0
-	msg := with_rule("rate-limit.evidence-unverified", "no regional rate-limit evidence was collected")
+	some gap in missing_telemetry
+	msg := with_rule("rate-limit.no-telemetry", sprintf("%s: %s", [input.target, gap]))
 }

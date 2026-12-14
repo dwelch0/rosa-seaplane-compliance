@@ -1,18 +1,27 @@
-check:                    "boundary-scope-complete"
-target:                   string
-collected_at:             string
-account_matches_snapshot: null | bool
-declared_regions: [...string]
-declared_pipelines: [...string]
-region_status: null | [...{
-	name:   string
-	opt_in: "opt-in-not-required" | "opted-in" | "not-opted-in"
-}]
-problems: [...string]
-regions: [...{
-	name: string
-	declared_clusters: [...string]
-	clusters: null | [...string]
-	pipelines: null | [...string]
-	problems: [...string]
-}]
+import "time"
+
+check:        "boundary-scope-complete"
+target:       #Name
+collected_at: time.Time
+
+opted_in_regions: [...#Name]
+regions: [#Region, ...#Region]
+accounts: [...#Name]
+expected: #Expected
+
+#Name: string & !=""
+#Region: {
+	name: #Name
+	clusters: [...#Name]
+	pipelines: [...#Name]
+}
+#Placement: {
+	name: #Name
+	region: #Name
+}
+#Expected: {
+	regions: [#Name, ...#Name]
+	clusters: [...#Placement]
+	pipelines: [...#Placement]
+	accounts: [...#Name]
+}

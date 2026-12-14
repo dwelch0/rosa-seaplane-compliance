@@ -1,51 +1,41 @@
 id: boundary-scope-complete
-title: AWS account, region, and deployment inventory
+title: Account, region and deployment inventory
 kind: state
 targets: accounts
 frequency: daily
 requirements:
-- id: KSI-IAM-AAM
-  why: Reconciles the collector identity with the declared account snapshot and discovers deployed services in those accounts.
 - id: KSI-PIY-GIV
-  why: Compares live region availability, EKS clusters, and pipelines with the environment declarations.
-description: Verifies the configured account identity and discovers AWS regions, EKS clusters, and
-  CodePipeline pipelines. Reports undeclared deployable resources, undeclared explicit region opt-ins,
-  and missing declared targets.
+  why: Discovers deployable units and snapshot accounts and reconciles them against the declared boundary.
+description: Compares explicitly opted-in regions, Kubernetes clusters, deployment pipelines and
+  snapshot account names with the environment declarations.
 limits:
-- Account verification covers configured accounts. Discovery of all accounts in approved organization units and GitHub organization repositories requires separate evidence.
-- AWS default region availability is recorded as inventory. Region access controls, including AWS Organizations policies, require separate evidence.
-- Cluster declarations come from the EKS audit log groups in the environment. Pipelines use the environment's deployment inventory and may be found in any declared region for their account.
-- EKS and CodePipeline discovery covers enabled regions. Other resource types and reviews of approved boundary exclusions require separate evidence.
+- The designated account target evaluates account names from the account snapshot for configured regions.
+  Organization accounts absent from the snapshot require separate discovery.
+- Default region availability is recorded through resource discovery. Region access controls
+  require separate assessment.
+- Cluster and pipeline discovery covers all enabled regions. Other resource types require separate discovery.
 rules:
-  boundary.account-mismatch:
-    kind: violation
-    title: The AWS identity belongs to a different account
-    fix: Reconcile the configured read-only profile with the account snapshot before collecting evidence.
   boundary.region-undeclared:
     kind: violation
-    title: An explicitly enabled AWS region is undeclared
+    title: An explicitly opted-in region is undeclared
     fix: Reconcile the region opt-in with the approved environment scope.
-  boundary.region-unavailable:
-    kind: violation
-    title: A declared region is absent from the enabled region inventory
-    fix: Review the region's opt-in status and reconcile the deployment declarations.
   boundary.cluster-undeclared:
     kind: violation
-    title: An EKS cluster is absent from this account and region's cluster declarations
-    fix: Reconcile the cluster and its audit log group with the approved environment scope.
+    title: A cluster is undeclared for its region
+    fix: Reconcile the cluster location with the environment declarations.
   boundary.cluster-missing:
     kind: violation
-    title: A declared EKS cluster is absent from the live inventory
-    fix: Review the cluster's deployment or update the environment declarations through the review process.
+    title: A declared cluster is missing
+    fix: Verify the cluster was deployed in its declared region.
   boundary.pipeline-undeclared:
     kind: violation
-    title: A CodePipeline pipeline is outside the deployment declarations
-    fix: Reconcile the pipeline's name, account and region with the approved environment scope.
+    title: A deployment pipeline is undeclared for its region
+    fix: Reconcile the pipeline location with the environment declarations.
   boundary.pipeline-missing:
     kind: violation
-    title: A declared deployment pipeline is absent from the live inventory
-    fix: Review the pipeline's deployment or update the environment declarations through the review process.
-  boundary.evidence-unverified:
-    kind: incomplete
-    title: Boundary discovery evidence could not be verified
-    fix: Verify the account snapshot and read permissions for region, EKS and CodePipeline discovery.
+    title: A declared deployment pipeline is missing
+    fix: Verify the pipeline was deployed in its declared region.
+  boundary.account-undeclared:
+    kind: violation
+    title: A snapshot account is absent from the declared boundary
+    fix: Review the account and reconcile it with the approved inventory.

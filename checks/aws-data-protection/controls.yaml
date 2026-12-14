@@ -1,0 +1,69 @@
+- id: EC2.1
+  scope: resource
+  measures: EBS snapshots are not publicly restorable.
+- id: EC2.3
+  scope: resource
+  measures: Attached EBS volumes use encryption at rest.
+- id: EC2.7
+  scope: account
+  measures: EBS encryption by default is enabled for the account in this region.
+- id: EC2.182
+  scope: account
+  measures: The account blocks public sharing of EBS snapshots in this region.
+- id: S3.1
+  scope: account
+  measures: All account-level S3 block public access settings are enabled.
+- id: S3.2
+  scope: resource
+  measures: The bucket settings, policies and ACLs prohibit public reads.
+- id: S3.3
+  scope: resource
+  measures: The bucket settings, policies and ACLs prohibit public writes.
+- id: S3.5
+  scope: resource
+  measures: The bucket policy requires TLS for requests.
+- id: S3.8
+  scope: resource
+  measures: All bucket-level S3 block public access settings are enabled.
+- id: RDS.1
+  scope: resource
+  measures: The RDS snapshot is private.
+- id: RDS.2
+  scope: resource
+  measures: The database instance disables its public accessibility setting.
+- id: RDS.3
+  scope: resource
+  measures: The database instance has storage encryption enabled.
+- id: RDS.27
+  scope: resource
+  measures: The database cluster has storage encryption enabled.
+- id: KMS.5
+  scope: resource
+  measures: The KMS key is not publicly accessible.
+- id: SNS.4
+  scope: resource
+  measures: The topic access policy prohibits public access.
+- id: SQS.1
+  scope: resource
+  measures: The queue uses encryption at rest.
+- id: SQS.3
+  scope: resource
+  measures: The queue access policy prohibits public access.
+- id: Lambda.1
+  scope: resource
+  measures: The Lambda function policy prohibits public access.
+- id: ELB.1
+  scope: resource
+  measures: Every HTTP listener on the application load balancer redirects to HTTPS.
+- id: ELB.17
+  scope: resource
+  measures: ALB HTTPS and NLB TLS listeners use recommended security policies.
+- id: ELB.18
+  scope: resource
+  measures: ALB listeners use HTTPS and NLB listeners use TLS.
+- id: APIGateway.11
+  scope: resource
+  measures: API Gateway domain names use recommended transport security policies.
+- id: CloudFront.3
+  scope: resource
+  measures: Every cache behavior requires viewer HTTPS or redirects to it.

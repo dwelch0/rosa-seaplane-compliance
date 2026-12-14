@@ -18,12 +18,11 @@ def report(*rows, header=HEADER):
 
 
 class Normalize(unittest.TestCase):
-    def test_root_and_users_become_principals_with_two_key_slots_each(self):
+    def test_key_slots_store_only_active_status(self):
         principals = credential_report_principals(report("<root_account>,arn:x,not_supported,false,false,N/A", "svc,arn:y,false,true,false,2026-11-24"))
         self.assertEqual([(p["principal_type"], p["name"]) for p in principals], [("root", "root"), ("iam-user", "svc")])
         svc = principals[1]["credentials"]
-        self.assertEqual([c["active"] for c in svc], [True, False])
-        self.assertTrue(all(c["credential_type"] == "access-key" and c["long_term"] is True for c in svc))
+        self.assertEqual(svc, [{"active": True}, {"active": False}])
 
     def test_zero_users_besides_root_is_a_valid_complete_inventory(self):
         principals = credential_report_principals(report("<root_account>,arn:x,not_supported,false,false,N/A"))

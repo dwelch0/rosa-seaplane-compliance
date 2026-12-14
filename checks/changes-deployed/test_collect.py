@@ -1,203 +1,154 @@
-import json
-import os
-import stat
-import subprocess
-import tempfile
+import runpy
+import sys
 import unittest
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
-CHECK = "changes-deployed"
-PIPELINES = ("regional-pipeline", "mc01-pipeline")
-HEAD = "a" * 40  # fake commit ids, built at run time like every fake identifier
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-# A stand-in for the aws CLI: what the read-only profile returns is a JSON file; every call is logged.
-FAKE_AWS = r'''#!/usr/bin/env python3
-import json, os, sys
-a = sys.argv[1:]
-profile = a[a.index("--profile") + 1]
-rest = a[a.index("json") + 1:] if "json" in a else []
-fake = os.environ["FAKE_AWS_DIR"]
-open(os.path.join(fake, "aws-calls.log"), "a").write(profile + " " + " ".join(rest) + "\n")
-cfg = json.load(open(os.path.join(fake, profile + ".json")))
-line = " ".join(rest)
-if any(d in line for d in cfg.get("deny", [])):
-    sys.stderr.write("An error occurred (AccessDeniedException) when calling the operation: nope\n"); sys.exit(254)
-if rest[:2] == ["codepipeline", "list-pipeline-executions"]:
-    name = rest[rest.index("--pipeline-name") + 1]
-    print(json.dumps({"pipelineExecutionSummaries": cfg["executions"].get(name, [])}))
-elif rest[:2] == ["codepipeline", "list-action-executions"]:
-    eid = rest[rest.index("--filter") + 1].split("=", 1)[1]
-    rec = cfg.get("outputs", {}).get(eid)
-    variables = {} if rec is None else {"APPLIED": str(rec[0]).lower(), "APPLIED_SHA": rec[1]}
-    print(json.dumps({"actionExecutionDetails": [{"actionName": "Apply", "output": {"outputVariables": variables}}]}))
-else:
-    sys.stderr.write("unexpected aws call: " + line + "\n"); sys.exit(2)
-'''
+from collectors.aws.client import AwsError
+from collectors.github import commits
+from collectors.github.commits import GhError
+from collectors.runtime import CollectionError
+from tests.fakes import FakeAws, FakeGh, set_env
 
-FAKE_GH = r'''#!/usr/bin/env python3
-import json, os, re, sys
-a = sys.argv[2:]   # after: gh api
-fake = os.environ["FAKE_GH_DIR"]
-open(os.path.join(fake, "gh-calls.log"), "a").write(" ".join(a)[:200] + "\n")
-cfg = json.load(open(os.path.join(fake, "gh.json")))
-if a[0] == "graphql":
-    print(json.dumps({"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": ""}, "nodes": cfg["prs"]}}}}))
-elif re.fullmatch(r"repos/[^/]+/[^/]+/commits/\S+", a[0]):
-    print(json.dumps({"sha": cfg["head"]["sha"], "commit": {"message": "secret", "committer": {"date": cfg["head"]["date"], "email": "x@example.com"}}}))
-elif "/compare/" in a[0]:
-    print(json.dumps({"status": cfg.get("compare", {}).get(a[0].split("/compare/")[1], "diverged")}))
-elif re.fullmatch(r"repos/[^/]+/[^/]+", a[0]):
-    print(json.dumps({"b": cfg.get("default_branch", "main")}))
-else:
-    sys.stderr.write("unexpected gh call: " + " ".join(a) + "\n"); sys.exit(2)
-'''
+COLLECT = runpy.run_path(str(Path(__file__).with_name("collect")))["collect"]
+REPOSITORY = "example/service"
+REGION = "us-west-2"
+APPLIED = "a" * 40
+MERGE = "b" * 40
+DAY = "2026-10-01"
+CONFIG = {
+    "regions": ["eu-central-1", REGION],
+    "deployment": {"repository": REPOSITORY, "branch": "main",
+                   "pipelines": [{"name": "example", "region": REGION}]},
+    "thresholds": {"deployment-lag-minutes": 120},
+}
 
 
-# The day collected: three days ago (a backfill, so no settle delay applies), found at run time so the
-# 90-day limit never expires the test data.
-TODAY = datetime.now(timezone.utc).date()
-DAY_DATE = (TODAY - timedelta(days=3)).isoformat()
+def execution(status, started, name):
+    return {"status": status, "startTime": started, "pipelineExecutionId": name,
+            "sourceRevisions": [{"revisionId": APPLIED}]}
 
 
-def stamp(clock, day=DAY_DATE):
-    return f"{day}T{clock}+00:00"
+def aws_fixture(executions, variables=None, *, pushes=()):
+    actions = [{"status": "Succeeded", "output": {"outputVariables": variables or {}}}]
+    return FakeAws({
+        ("codepipeline", "get-pipeline", REGION): {"pipeline": {"triggers": [{
+            "providerType": "CodeStarSourceConnection",
+            "gitConfiguration": {"sourceActionName": "Source", "push": list(pushes)},
+        }] if pushes else []}},
+        ("codepipeline", "list-pipeline-executions", REGION): {"pipelineExecutionSummaries": executions},
+        ("codepipeline", "list-action-executions", REGION): {"actionExecutionDetails": actions},
+    })
 
 
-def run_summary(eid, status, clock, commit):
-    return {"pipelineExecutionId": eid, "status": status, "startTime": stamp(clock), "lastUpdateTime": stamp(clock),
-            "trigger": {"triggerType": "WebhookV2"}, "sourceRevisions": [{"revisionId": commit}]}
+def gh_fixture(merges=(), compare=None, paths=None):
+    paths = paths or {1: [{"filename": "deploy/main.tf", "status": "modified"}]}
+    return FakeGh({
+        "graphql": {"data": {"repository": {"pullRequests": {
+            "nodes": [{"mergedAt": f"{DAY}T01:00:00Z", "updatedAt": f"{DAY}T02:00:00Z",
+                       "mergeCommit": {"oid": sha}, "number": number} for number, sha in enumerate(merges, 1)],
+            "pageInfo": {"hasNextPage": False, "endCursor": None},
+        }}}},
+        **{f"repos/{REPOSITORY}/pulls/{number}/files?per_page=100&page=1": [rows]
+           for number, rows in paths.items()},
+        **(compare or {}),
+    })
 
 
-GOOD_ACCOUNT = {"executions": {p: [run_summary("e-" + p, "Succeeded", "10:01:00", HEAD)] for p in PIPELINES},
-                "outputs": {"e-" + p: [True, HEAD] for p in PIPELINES}}
-GOOD_GH = {"prs": [{"mergedAt": stamp("10:00:00"), "updatedAt": stamp("10:00:00"), "mergeCommit": {"oid": HEAD}}],
-           "head": {"sha": HEAD, "date": stamp("10:00:00")}}
+class ChangesDeployed(unittest.TestCase):
+    def collect(self, aws, gh):
+        with set_env(RSC_CHECK="changes-deployed", RSC_DATE=DAY):
+            return COLLECT("example", aws, gh, CONFIG)
 
+    def test_reads_recent_executions_in_pipeline_region_and_compares_ancestry(self):
+        older = execution("Succeeded", "2026-09-29T05:00:00Z", "older")
+        latest = execution("Failed", "2026-10-01T04:00:00Z", "latest")
+        aws = aws_fixture([latest, older], {"APPLIED": "true", "APPLIED_SHA": APPLIED})
+        gh = gh_fixture([MERGE], compare={
+            f"repos/{REPOSITORY}/compare/{MERGE}...{APPLIED}": {"status": "ahead"},
+        })
+        evidence = self.collect(aws, gh)
+        self.assertEqual(evidence["region"], REGION)
+        self.assertEqual(evidence["latest"], {"status": "failed", "started": "2026-10-01T04:00:00Z"})
+        self.assertEqual(evidence["successful"], {"status": "succeeded", "sha": APPLIED,
+                                                 "started": "2026-09-29T05:00:00Z"})
+        self.assertEqual(evidence["merges"], [{"sha": MERGE, "merged_at": f"{DAY}T01:00:00Z", "number": 1,
+                                              "files": ["deploy/main.tf"], "matches_trigger": True, "contained": True}])
+        self.assertEqual(aws.calls, [
+            ("codepipeline", "list-pipeline-executions", REGION,
+             ("--region", REGION, "--pipeline-name", "example", "--max-items", "50")),
+            ("codepipeline", "list-action-executions", REGION,
+             ("--region", REGION, "--pipeline-name", "example", "--filter", "pipelineExecutionId=older")),
+            ("codepipeline", "get-pipeline", REGION, ("--name", "example", "--region", REGION)),
+        ])
 
-class DeploymentCollector(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        t = Path(self.tmp.name)
-        (t / "bin").mkdir()
-        for name, text in (("aws", FAKE_AWS), ("gh", FAKE_GH)):
-            f = t / "bin" / name
-            f.write_text(text)
-            f.chmod(f.stat().st_mode | stat.S_IEXEC)
-        self.fake, self.out = t / "fake", t / "out"
-        self.fake.mkdir()
-        self.account(GOOD_ACCOUNT)
-        self.gh(GOOD_GH)
+    def test_push_filters_use_branch_posix_paths_exclusions_and_both_rename_paths(self):
+        aws = aws_fixture([], pushes=[
+            {"branches": {"includes": ["other"]}},
+            {"branches": {"includes": ["main"], "excludes": ["main"]}},
+            {"tags": {"includes": ["*"]}},
+            {"branches": {"includes": ["main"]},
+             "filePaths": {"includes": ["deploy/{main.tf,cluster/**/*.tf}", "one/*.yaml"],
+                           "excludes": ["deploy/cluster/skip/**"]}},
+        ])
+        paths = {
+            1: [{"filename": "docs/main.tf", "status": "modified"}],
+            2: [{"filename": "deploy/cluster/skip/nested/main.tf", "status": "added"},
+                {"filename": "one/nested/values.yaml", "status": "added"}],
+            3: [{"filename": "docs/moved.tf", "status": "renamed", "previous_filename": "deploy/cluster/main.tf"}],
+            4: [{"filename": "deploy/main.tf", "status": "modified"}],
+        }
+        evidence = self.collect(aws, gh_fixture([letter * 40 for letter in "defa"], paths=paths))
+        self.assertEqual((evidence["latest"], evidence["successful"]), (None, None))
+        self.assertEqual([row["matches_trigger"] for row in evidence["merges"]], [False, False, True, True])
+        self.assertEqual(evidence["merges"][2]["files"], ["deploy/cluster/main.tf", "docs/moved.tf"])
 
-    def account(self, cfg, profile="rsc-central-ro"):
-        (self.fake / f"{profile}.json").write_text(json.dumps(cfg))
+    def test_reads_a_changed_path_beyond_the_first_pr_file_page(self):
+        aws = aws_fixture([], pushes=[{"filePaths": {"includes": ["deploy/**"]}}])
+        first_page = [{"filename": f"docs/file-{index}.md", "status": "modified"} for index in range(100)]
+        second_page = [{"filename": "deploy/main.tf", "status": "modified"}]
+        gh = gh_fixture([MERGE], paths={1: first_page}, compare={
+            f"repos/{REPOSITORY}/pulls/1/files?per_page=100&page=2": [second_page],
+        })
+        merge, = self.collect(aws, gh)["merges"]
+        self.assertTrue(merge["matches_trigger"])
+        self.assertEqual(len(merge["files"]), 101)
 
-    def gh(self, cfg):
-        (self.fake / "gh.json").write_text(json.dumps(cfg))
+    def test_quiet_day_does_not_read_current_branch_head(self):
+        aws = aws_fixture([execution("Succeeded", "2026-09-29T05:00:00Z", "older")],
+                          {"APPLIED": "true", "APPLIED_SHA": APPLIED})
+        evidence = self.collect(aws, gh_fixture())
+        self.assertEqual(evidence["merges"], [])
+        self.assertEqual(evidence["successful"]["sha"], APPLIED)
 
-    def run_collector(self, token="x", **extra):
-        extra = {"RSC_DATE": DAY_DATE, **extra}
-        env = dict(os.environ, PATH=f"{self.tmp.name}/bin:{os.environ['PATH']}", FAKE_AWS_DIR=str(self.fake),
-                   FAKE_GH_DIR=str(self.fake),  RSC_ENV="integration",
-                   RSC_LOOKUP_INTERVAL="0", RSC_PIPELINE_INTERVAL="0", RSC_LOOKUP_BACKOFF="0", **extra)
-        env.pop("GITHUB_TOKEN", None)
-        if token:
-            env["GITHUB_TOKEN"] = token
-        target = "regional-pipeline"
-        out = Path(self.tmp.name) / "out" / CHECK / f"{target}.json"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        env.update(RSC_ROOT=str(ROOT), RSC_OUT=str(out), RSC_CHECK=CHECK, RSC_TARGET=target,
-                   RSC_ACCOUNT="central", AWS_PROFILE="rsc-central-ro")
-        return subprocess.run([ROOT / "checks" / CHECK / "collect", target], env=env, capture_output=True, text=True)
+    def test_recent_success_without_receipt_does_not_use_source_or_older_success(self):
+        recent = execution("Succeeded", "2026-10-01T05:00:00Z", "recent")
+        older = execution("Succeeded", "2026-09-29T05:00:00Z", "older")
+        aws = aws_fixture([recent, older])
+        evidence = self.collect(aws, gh_fixture([MERGE]))
+        self.assertIsNone(evidence["successful"]["sha"])
+        self.assertIsNone(evidence["merges"][0]["contained"])
+        self.assertEqual(aws.calls[1][-1][-1], "pipelineExecutionId=recent")
 
+    def test_failed_execution_read_raises(self):
+        aws = FakeAws({("codepipeline", "list-pipeline-executions", REGION): AwsError("unavailable")})
+        with self.assertRaisesRegex(AwsError, "unavailable"):
+            self.collect(aws, gh_fixture())
 
-    def evidence(self, name):
-        return json.loads((self.out / CHECK / f"{name}.json").read_text())
+    def test_failed_ancestry_read_raises(self):
+        aws = aws_fixture([execution("Succeeded", "2026-09-29T05:00:00Z", "older")],
+                          {"APPLIED": "true", "APPLIED_SHA": APPLIED})
+        gh = gh_fixture([MERGE], compare={f"repos/{REPOSITORY}/compare/{MERGE}...{APPLIED}": GhError("missing commit")})
+        with self.assertRaisesRegex(GhError, "missing commit"):
+            self.collect(aws, gh)
 
-    def test_one_evidence_file_per_pipeline_of_the_environment(self):
-        res = self.run_collector()
-        self.assertEqual(res.returncode, 0, res.stderr)
-        ev = self.evidence("regional-pipeline")
-        self.assertEqual((ev["check"], ev["target"], ev["target_type"]), (CHECK, "regional-pipeline", "deployment-pipeline"))
-        self.assertTrue(ev["collection"]["complete"])
-        self.assertEqual(ev["collection"]["allowed_lag_minutes"], 120)    # from environments/integration.yaml
-        self.assertEqual(ev["repository"], "openshift-online/rosa-seaplane")
-        self.assertTrue(ev["head"]["deployed"])
-
-
-    def test_every_pipeline_failing_fails_the_collector(self):
-        self.account(dict(GOOD_ACCOUNT, deny=["list-pipeline-executions"]))
-        self.assertNotEqual(self.run_collector().returncode, 0)
-
-    def test_an_undeployed_head_is_recorded_for_the_policy_to_judge(self):
-        broken = dict(GOOD_ACCOUNT, executions={p: [run_summary("f-" + p, "Failed", "10:01:00", HEAD)] for p in PIPELINES},
-                      outputs={})
-        self.account(broken)
-        self.run_collector()
-        ev = self.evidence("regional-pipeline")
-        self.assertFalse(ev["head"]["deployed"])
-        self.assertEqual(ev["latest_execution"]["status"], "failed")
-
-    def test_only_the_read_only_profile_and_read_verbs_are_used(self):
-        self.run_collector()
-        for line in (self.fake / "aws-calls.log").read_text().splitlines():
-            self.assertTrue(line.startswith("rsc-central-ro "), line)
-            self.assertTrue(line.split()[1:3] in (["codepipeline", "list-pipeline-executions"], ["codepipeline", "list-action-executions"]), line)
-        for line in (self.fake / "gh-calls.log").read_text().splitlines():
-            self.assertNotIn(" -X", line)
-
-    def test_a_github_token_is_required_before_anything_is_called(self):
-        res = self.run_collector(token="")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("GITHUB_TOKEN", res.stderr)
-        self.assertFalse((self.fake / "aws-calls.log").exists())
-
-    def test_the_default_branch_is_looked_up_when_the_environment_names_none(self):
-        self.run_collector()
-        self.assertTrue(any(l.startswith("repos/openshift-online/rosa-seaplane --jq") for l in (self.fake / "gh-calls.log").read_text().splitlines()))
-        self.assertEqual(self.evidence("regional-pipeline")["branch"], "main")
-
-    def test_the_day_is_recorded_in_the_evidence(self):
-        self.run_collector()
-        ev = self.evidence("regional-pipeline")
-        self.assertEqual((ev["covers_date"], ev["window"]), (DAY_DATE, {"start": f"{DAY_DATE}T00:00:00Z",
-                                                                       "end": f"{(TODAY - timedelta(days=2)).isoformat()}T00:00:00Z"}))
-        self.assertEqual([c["merged_at"] for c in ev["merged_commits"]], [f"{DAY_DATE}T10:00:00Z"])
-
-    def test_a_merge_on_another_day_is_not_in_this_days_evidence(self):
-        other = (TODAY - timedelta(days=4)).isoformat()
-        self.gh(dict(GOOD_GH, prs=[{"mergedAt": stamp("23:59:59", other), "updatedAt": stamp("23:59:59", other), "mergeCommit": {"oid": HEAD}}]))
-        self.run_collector()
-        self.assertEqual(self.evidence("regional-pipeline")["merged_commits"], [])
-
-    def test_the_default_day_is_yesterday(self):
-        res = self.run_collector(RSC_DATE="", RSC_ALLOW_EARLY="1")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(self.evidence("regional-pipeline")["covers_date"], (TODAY - timedelta(days=1)).isoformat())
-
-    def test_a_day_that_is_not_collectable_fails_before_anything_is_called(self):
-        for bad in (TODAY.isoformat(), (TODAY + timedelta(days=1)).isoformat(), "2026-13-45", "yesterday",
-                    (TODAY - timedelta(days=91)).isoformat()):
-            res = self.run_collector(RSC_DATE=bad)
-            self.assertNotEqual(res.returncode, 0, bad)
-            self.assertIn("ERROR", res.stderr)
-        self.assertFalse((self.fake / "aws-calls.log").exists())
-
-    def test_an_early_run_is_refused_unless_allowed(self):
-        yesterday = (TODAY - timedelta(days=1)).isoformat()
-        res = self.run_collector(RSC_DATE=yesterday, RSC_SETTLE_MINUTES="100000")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("RSC_ALLOW_EARLY", res.stderr)
-        self.assertEqual(self.run_collector(RSC_DATE=yesterday, RSC_SETTLE_MINUTES="100000", RSC_ALLOW_EARLY="1").returncode, 0)
-
-    def test_nothing_sensitive_reaches_the_evidence_files(self):
-        self.run_collector()
-        text = (self.out / CHECK / "regional-pipeline.json").read_text()
-        for needle in ("secret", "x@example.com", "arn:aws"):
-            self.assertNotIn(needle, text)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_merge_page_cap_fails_collection(self):
+        aws = aws_fixture([])
+        gh = FakeGh({"graphql": {"data": {"repository": {"pullRequests": {
+            "nodes": [],
+            "pageInfo": {"hasNextPage": True, "endCursor": "more"},
+        }}}}})
+        with patch.object(commits, "MAX_PR_PAGES", 1), self.assertRaisesRegex(CollectionError, "not fully read"):
+            self.collect(aws, gh)

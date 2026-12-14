@@ -1,41 +1,42 @@
 id: sign-in-paths-restricted
-title: Restricted sign-in paths
+title: Public sign-in paths and federation providers
 kind: state
 targets: accounts
 frequency: daily
 requirements:
 - id: KSI-IAM-APM
-  why: Checks approved federation and requires authentication on UI forwarding routes.
+  why: Compares account federation providers and public sign-in issuers with reviewed expectations.
 - id: KSI-MLA-ALA
-  why: Verifies a reviewed group restriction for the log UI sign-in client.
-description: Inventories account federation providers and deployed UI forwarding rules. Verifies approved issuers,
-  authentication before forwarding and identity-provider group restrictions on the log UI.
+  why: Checks identity controls on public listeners that front applications including the log and metrics UIs.
+description: Inventories federation providers and public application load-balancer rules and verifies
+  that forwarding uses authenticated routes and reviewed issuers.
 limits:
-- Reads global IAM federation and UI load balancers in configured regions. Boundary discovery separately evaluates undeclared regions.
-- The pinned deployment inputs identify the intended issuer and clients. The independent register scopes account federation approvals.
-- The log UI group record identifies its issuer and client, the approved groups, the currently enforced groups, an evidence reference and an expiry. An observed empty group restriction is unrestricted. In-app controls need applied configuration evidence.
+- Covers account federation providers and every internet-facing application load balancer in configured regions.
+  Complete inventories can be empty. Boundary discovery independently checks region coverage.
+- Evaluates OIDC, Cognito and JWT authentication actions and identity federation records. Application permission enforcement,
+  identity-provider group restrictions, and other kinds of load balancers require separate evidence.
+- SAML provider records match by name and metadata entity ID. OIDC records also compare client IDs.
+  Account-wide provider inventory requires region-independent approvals. Regional provider
+  records remain visible in evidence. Listener issuer approvals match the observed region
+  or a region-independent record in scope for the account.
 rules:
-  sign-in.unapproved-federation:
-    kind: violation
-    title: A deployed federation provider is outside its approval
-    fix: Remove the provider or reconcile its settings with the reviewed provider register.
-  sign-in.unprotected-forward:
-    kind: violation
-    title: A UI path forwards before requiring authentication
-    fix: Require authentication over TLS before every forwarding action, including default routes.
   sign-in.unapproved-provider:
     kind: violation
-    title: A UI forwarding route uses an unapproved identity provider or client
-    fix: Use the issuer, endpoints and client from the reviewed deployment configuration.
-  sign-in.unrestricted-log-ui:
+    title: An identity provider has no matching approval
+    fix: Remove the provider or verify its identity and update the reviewed provider register.
+  sign-in.forward-without-auth:
     kind: violation
-    title: The log UI client allows sign-in outside the approved groups
-    fix: Restrict the client to the approved groups and obtain a fresh identity-provider record.
-  sign-in.missing-path:
+    title: An HTTPS route forwards without first authenticating
+    fix: Require an authenticate action before forwarding traffic.
+  sign-in.unauthenticated-allowed:
     kind: violation
-    title: An expected UI path is missing from the deployed gateway
-    fix: Reconcile the deployed UI gateway with its declared services.
-  sign-in.evidence-unverified:
-    kind: incomplete
-    title: A sign-in control could not be verified
-    fix: Verify federation and listener access, issuer and client inputs and the approved group restriction record.
+    title: A sign-in action permits unauthenticated requests
+    fix: Require authentication or deny unauthenticated requests.
+  sign-in.unapproved-issuer:
+    kind: violation
+    title: A sign-in action uses an unapproved issuer
+    fix: Use a reviewed issuer in the configured region.
+  sign-in.http-forward:
+    kind: violation
+    title: An HTTP listener forwards traffic directly
+    fix: Redirect requests to an authenticated HTTPS listener.

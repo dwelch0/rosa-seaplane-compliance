@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Read branch protection, ruleset and merge-gate settings."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.github import github
+from collectors.github.commits import Gh
+from collectors.runtime import envelope, run
+from tool import environment
+
+
+def collect(target, gh=None, config=None):
+    gh = gh if gh is not None else Gh()
+    config = environment.load()["github"] if config is None else config
+    branch = github.assessed_branch(gh, target)
+    observed = github.protection(gh, target, branch)
+    reviews = observed.pop("github_required_reviews")
+    return envelope(target, branch=branch, **observed,
+                    review_gate={"github_required_reviews": reviews,
+                                 "merge_bot_requires_labels": github.tide_gate(
+                                     gh, target, branch, source=config["prow-config-repository"],
+                                     directory=config["prow-config-directory"])},
+                    expected={"required_contexts": config["required-contexts"].get(target, []),
+                              "merge_gate_context": config["merge-gate-context"]})
+
+
+if __name__ == "__main__":
+    run(collect)

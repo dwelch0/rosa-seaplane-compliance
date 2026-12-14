@@ -1,84 +1,98 @@
-"""Read CodePipeline executions and the applied revision exported by the Apply action."""
+"""Read pipeline push filters, recent executions and explicit Apply output revisions."""
 import re
-from datetime import datetime
+from datetime import timezone
 
-from collectors.aws.client import Aws, AwsError
+from collectors.github.commits import SHA_RE
 from collectors.runtime import CollectionError
-from lib.day_window import parse_time, utc_iso
+from lib.day_window import parse_time
 
-EXECUTIONS_PER_PAGE = 100
-MAX_EXECUTION_PAGES = 30
+EXECUTION_LIMIT = 50
 STATUS = {
     "Succeeded": "succeeded", "Failed": "failed", "InProgress": "in-progress",
-    "Stopped": "stopped", "Stopping": "stopped", "Cancelled": "stopped", "Superseded": "superseded",
+    "Stopped": "stopped", "Stopping": "stopping", "Cancelled": "cancelled",
+    "Superseded": "superseded",
 }
-TRIGGER = {"WebhookV2": "webhook", "Webhook": "webhook", "StartPipelineExecution": "manual",
-           "CreatePipeline": "other", "CloudWatchEvent": "other", "PutActionRevision": "other"}
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+GLOB_TOKENS = re.compile(r"\\.|\*\*/|\*\*|\[[!^]?\]?[^\]]*\]|.", re.DOTALL)
+GLOB_WILDCARDS = {"*": "[^/]*", "**": ".*", "**/": "(?:[^/]+/)*", "?": "[^/]"}
 
 
-def normalize_status(raw) -> str:
-    return STATUS.get(raw, "unknown")
+def _glob_matches(pattern, value):
+    """Match a CodePipeline glob with slash-separated paths and brace groups."""
+    expression, in_group = [], False
+    for token in GLOB_TOKENS.findall(pattern):
+        if token in GLOB_WILDCARDS:
+            expression.append(GLOB_WILDCARDS[token])
+        elif token.startswith("\\") and len(token) > 1:
+            expression.append(re.escape(token[1:]))
+        elif token.startswith("[") and len(token) > 1:
+            inner = token[1:-1]
+            if inner.startswith("!"):
+                inner = "^" + inner[1:]
+            expression.append(f"(?!/)[{inner}]")
+        elif token == "{":
+            expression.append("(?:")
+            in_group = True
+        elif in_group and token in (",", "}"):
+            expression.append("|" if token == "," else ")")
+            in_group = token != "}"
+        else:
+            expression.append(re.escape(token))
+    return re.fullmatch("".join(expression), value, re.DOTALL) is not None
 
 
-def normalize_trigger(raw) -> str:
-    return TRIGGER.get(raw, "other")
+def _matches_filter(config, value):
+    includes, excludes = config.get("includes", ()), config.get("excludes", ())
+    return (not includes or any(_glob_matches(pattern, value) for pattern in includes)) and not any(
+        _glob_matches(pattern, value) for pattern in excludes)
 
 
-def read_executions(aws: Aws, pipeline: str, region: str, window_start: datetime) -> tuple:
-    """(execution summaries newest first, problems). Pages until history reaches the start of the day."""
-    out, problems, token, pages = [], [], None, 0
-    while True:
-        args = ["codepipeline", "list-pipeline-executions", "--pipeline-name", pipeline, "--region", region,
-                "--max-results", str(EXECUTIONS_PER_PAGE)]
-        if token:
-            args += ["--next-token", token]
-        try:
-            page = aws.call(*args, region=region)
-        except AwsError as e:
-            if pages == 0:
-                raise CollectionError(f"cannot read the executions of {pipeline}: {e}")
-            problems.append("part of the execution history could not be read")
-            return out, problems
-        pages += 1
-        out += page.get("pipelineExecutionSummaries", [])
-        token = page.get("nextToken")
-        oldest = min((parse_time(e["startTime"]) for e in page.get("pipelineExecutionSummaries", [])), default=None)
-        if not token or (oldest is not None and oldest < window_start):
-            return out, problems
-        if pages >= MAX_EXECUTION_PAGES:
-            problems.append(f"the execution history is longer than {MAX_EXECUTION_PAGES} pages, so the start of the window was not reached")
-            return out, problems
+def push_path_filters(aws, pipeline, region, branch):
+    """Return the file filters for push conditions that can match the deployment branch."""
+    response = aws.call("codepipeline", "get-pipeline", "--name", pipeline, "--region", region, region=region)
+    triggers = response["pipeline"].get("triggers", ())
+    if not triggers:
+        return [{}]
+    return [push.get("filePaths", {}) for trigger in triggers if trigger["providerType"] == "CodeStarSourceConnection"
+            for push in trigger["gitConfiguration"].get("push", ())
+            if not push.get("tags") and _matches_filter(push.get("branches", {}), branch)]
 
 
-def applied_record(aws: Aws, pipeline: str, execution_id: str, region: str) -> tuple:
-    """(applied, applied_sha) exported by the pipeline's Apply step, or (None, None) when absent."""
-    page = aws.call("codepipeline", "list-action-executions", "--pipeline-name", pipeline,
-                    "--filter", f"pipelineExecutionId={execution_id}", "--region", region, region=region)
-    applied, sha = None, None
-    for detail in page.get("actionExecutionDetails", []):
-        variables = (detail.get("output") or {}).get("outputVariables") or {}
-        if "APPLIED" in variables or "APPLIED_SHA" in variables:
-            if "APPLIED" in variables:
-                applied = str(variables["APPLIED"]).lower() == "true"
-            value = (variables.get("APPLIED_SHA") or "").lower()
-            sha = value if SHA_RE.match(value) else None
-            break
-    return applied, sha
+def matches_push(paths, filters):
+    return any(not config or any(_matches_filter(config, path) for path in paths) for config in filters)
 
 
-def normalize_execution(summary: dict) -> dict:
-    sources = summary.get("sourceRevisions") or [{}]
-    commit = (sources[0].get("revisionId") or "").lower()
-    status = normalize_status(summary.get("status"))
-    terminal = status in ("succeeded", "failed", "stopped", "superseded")
-    return {
-        "commit": commit if SHA_RE.match(commit) else None,
-        "status": status,
-        "trigger": normalize_trigger((summary.get("trigger") or {}).get("triggerType")),
-        "started": utc_iso(summary["startTime"]),
-        "finished": utc_iso(summary["lastUpdateTime"]) if terminal and summary.get("lastUpdateTime") else None,
-        "applied": None,
-        "applied_sha": None,
-        "_id": summary.get("pipelineExecutionId"),
-    }
+def execution_summary(row):
+    started = parse_time(row["startTime"]).astimezone(timezone.utc)
+    return {"status": STATUS[row["status"]], "started": started.isoformat().replace("+00:00", "Z")}
+
+
+def applied_revision(aws, pipeline, execution_id, region):
+    actions = aws.list("codepipeline", "list-action-executions", "actionExecutionDetails",
+                       "--pipeline-name", pipeline, "--filter", f"pipelineExecutionId={execution_id}",
+                       region=region)
+    revisions = set()
+    for action in actions:
+        if action["status"] != "Succeeded":
+            continue
+        variables = (action.get("output") or {}).get("outputVariables") or {}
+        if variables.get("APPLIED", "").lower() == "true" and variables.get("APPLIED_SHA"):
+            sha = variables["APPLIED_SHA"].lower()
+            if not SHA_RE.fullmatch(sha):
+                raise CollectionError("pipeline returned an invalid applied revision")
+            revisions.add(sha)
+    if len(revisions) > 1:
+        raise CollectionError("successful pipeline actions reported different applied revisions")
+    return next(iter(revisions), None)
+
+
+def recent_deployment(aws, pipeline, region):
+    """Return the newest execution and the newest successful execution with its Apply receipt."""
+    rows = aws.list("codepipeline", "list-pipeline-executions", "pipelineExecutionSummaries",
+                    "--pipeline-name", pipeline, "--max-items", str(EXECUTION_LIMIT), region=region)
+    rows = sorted(rows, key=lambda row: parse_time(row["startTime"]), reverse=True)[:EXECUTION_LIMIT]
+    latest = execution_summary(rows[0]) if rows else None
+    successful = next((row for row in rows if row["status"] == "Succeeded"), None)
+    if successful is None:
+        return latest, None
+    sha = applied_revision(aws, pipeline, successful["pipelineExecutionId"], region)
+    return latest, {**execution_summary(successful), "sha": sha}

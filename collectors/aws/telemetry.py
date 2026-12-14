@@ -1,180 +1,110 @@
-"""Read write-route identity boundaries from a deployed REST API."""
+"""Normalize deployed telemetry routes and resource policy statements."""
 
 import json
 import re
-from hashlib import sha256
+from urllib.parse import urlsplit
 
 from collectors.aws import network
+from collectors.aws.gateway import declared_rest_api
 from collectors.runtime import CollectionError
 
-WRITE_ROUTES = {"metrics": "/api/v1/receive", "logs": "/loki/api/v1/push"}
-ROLE_ARN = re.compile(r"arn:[a-z0-9-]+:iam::[0-9]{12}:role/[A-Za-z0-9/_+=,.@-]+")
-ACCOUNT_PRINCIPAL = re.compile(r"(?:arn:[a-z0-9-]+:iam::)?[0-9]{12}(?::root)?")
-TENANT_HEADER = "integration.request.header.x-scope-orgid"
+METHODS = network.METHODS - {"x-amazon-apigateway-any-method"}
+VARIABLE = re.compile(r"\$\{stageVariables\.([A-Za-z0-9_]+)\}")
+CONDITION_KEYS = {"aws:principalarn": "identity", "aws:principalorgid": "organization",
+                  "aws:principalaccount": "account"}
+NEGATIONS = {"arnnotequals", "stringnotequals"}
 
 
-def identifier(value):
-    return sha256(value.encode()).hexdigest()
+def writer_assignments(entries, definition):
+    """Keep the scoped selectors and roles for Rego to match against the deployed API."""
+    for entry in entries:
+        selector = entry["match"]
+        if (entry["region"] in (None, definition["region"]) and selector["type"] == "apigateway-rest"
+                and "telemetry-writers" in entry):
+            yield {"name": selector.get("name", ""), "tags": selector.get("tags", {}),
+                   "writers": {path: entry["telemetry-writers"].get(path, [])
+                               for path in definition["telemetry-write-routes"]}}
 
 
-def _strings(value):
-    items = [value] if isinstance(value, str) else value
-    if not isinstance(items, list) or not items or not all(isinstance(item, str) and item for item in items):
-        raise CollectionError("unrecognized resource policy selector")
-    return items
+def _array(value):
+    match value:
+        case str():
+            return [value]
+        case [*values]:
+            return values
+    raise CollectionError("unexpected list or string in the gateway resource policy")
 
 
-def _matches(pattern, text):
-    return re.fullmatch(re.escape(pattern).replace(r"\*", ".*").replace(r"\?", "."), text) is not None
+def statements(document, api_arn):
+    match document:
+        case str():
+            document = json.loads(document)
+    match document["Statement"]:
+        case {} as statement:
+            rows = [statement]
+        case [*rows]:
+            pass
+        case _:
+            raise CollectionError("unexpected Statement in the gateway resource policy")
+    for row in rows:
+        principal = row["NotPrincipal" if "NotPrincipal" in row else "Principal"]
+        match principal:
+            case {}:
+                principal = [value if kind == "AWS" else f"{kind}:{value}"
+                             for kind, values in principal.items() for value in _array(values)]
+        actions = _array(row["NotAction" if "NotAction" in row else "Action"])
+        resources = _array(row["NotResource" if "NotResource" in row else "Resource"])
+        yield {
+            "effect": row["Effect"].lower(), "principals": _array(principal), "not_principal": "NotPrincipal" in row,
+            "actions": [value.lower().removeprefix("execute-api:") for value in actions],
+            "not_action": "NotAction" in row, "not_resource": "NotResource" in row,
+            "resources": [api_arn + value.removeprefix("execute-api:") if value.startswith("execute-api:") else value
+                          for value in resources],
+            "conditions": [{"comparison": "not-equal" if operator.lower() in NEGATIONS else operator.lower(),
+                            "attribute": CONDITION_KEYS.get(key.lower(), key.lower()), "values": _array(value)}
+                           for operator, keys in row.get("Condition", {}).items() for key, value in keys.items()],
+        }
 
 
-def _applies(statement, api_arn, route):
-    if "Action" in statement:
-        action_matches = any(_matches(value.lower(), "execute-api:invoke")
-                             for value in _strings(statement["Action"]))
-    else:
-        action_matches = not any(_matches(value.lower(), "execute-api:invoke")
-                                 for value in _strings(statement["NotAction"]))
-    if not action_matches:
-        return False
-    excludes = "NotResource" in statement
-    resources = _strings(statement["NotResource" if excludes else "Resource"])
-    patterns = [api_arn + value.removeprefix("execute-api:") if value.startswith("execute-api:") else value
-                for value in resources]
-    return any(_matches(pattern, route) for pattern in patterns) != excludes
+def routes(spec, stage, api_arn, tenant_header):
+    schemes = spec.get("components", {}).get("securitySchemes", {})
+    default_security = spec.get("security", [])
+    variables = stage.get("variables", {})
+    tenant_parameter = f"integration.request.header.{tenant_header.lower()}"
+    for path, methods in sorted(spec["paths"].items()):
+        any_method = methods.get("x-amazon-apigateway-any-method")
+        for method in sorted(METHODS if any_method is not None else METHODS & methods.keys()):
+            operation = methods.get(method, any_method)
+            integration = operation.get("x-amazon-apigateway-integration", {})
+            kind = integration.get("type", "").lower()
+            uri = VARIABLE.sub(lambda match: variables[match[1]], integration.get("uri", ""))
+            authorization = sorted([sorted("identity" if schemes[name].get("x-amazon-apigateway-authtype") == "awsSigv4"
+                                          else "other" for name in option)
+                                    for option in operation.get("security", default_security)])
+            yield {
+                "path": path, "method": method.upper(), "resource": f"{api_arn}/{stage['stageName']}/{method.upper()}{path}",
+                "authorization": authorization, "uri": uri, "integration_path": urlsplit(uri).path,
+                "integration_type": "proxy" if kind == "http_proxy" else kind,
+                "tenant_sources": sorted(value for key, value in integration.get("requestParameters", {}).items()
+                                         if key.lower() == tenant_parameter),
+            }
 
 
-def _principals(statement):
-    principal = statement.get("Principal")
-    if isinstance(principal, dict):
-        if set(principal) != {"AWS"}:
-            return None
-        principal = principal["AWS"]
-    return _strings(principal) if principal is not None else None
-
-
-def _deny_bound(statement):
-    """A universal deny outside an exact role list limits even same-account callers."""
-    if _principals(statement) != ["*"] or "NotPrincipal" in statement:
-        return None
-    conditions = statement.get("Condition", {})
-    if len(conditions) != 1:
-        return None
-    operator, keys = next(iter(conditions.items()))
-    if operator not in {"ArnNotEquals", "StringNotEquals"} or len(keys) != 1:
-        return None
-    key, value = next(iter(keys.items()))
-    roles = set(_strings(value))
-    return roles if key.lower() == "aws:principalarn" and all(ROLE_ARN.fullmatch(role) for role in roles) else None
-
-
-def _broad_grant(statement):
-    principals = _principals(statement)
-    if not principals or not any(p == "*" or ACCOUNT_PRINCIPAL.fullmatch(p) for p in principals):
-        return False
-    condition = statement.get("Condition", {})
-    return all(operator in {"StringEquals", "StringLike"} and isinstance(values, dict)
-               and all(key.lower() in {"aws:principalorgid", "aws:principalaccount"} for key in values)
-               for operator, values in condition.items())
-
-
-def writer_scope(document, api_arn, stage_name, path):
-    """Recognize enforceable role bounds and broad organizational grants."""
-    if isinstance(document, dict):
-        document = json.dumps(document)
-    statements = network.statement_list(document)
-    if statements is None:
-        return {"mode": "unverified", "roles": []}
-    route = f"{api_arn}/{stage_name}/POST{path}"
-    relevant = [row for row in statements if _applies(row, api_arn, route)]
-    denies = [row for row in relevant if row["Effect"] == "Deny"]
-    bounds = [roles for row in denies if (roles := _deny_bound(row)) is not None]
-    if bounds:
-        return {"mode": "bounded", "roles": sorted(identifier(role) for role in set.intersection(*bounds))}
-    if not denies and any(_broad_grant(row) for row in relevant if row["Effect"] == "Allow"):
-        return {"mode": "broad", "roles": []}
-    return {"mode": "unverified", "roles": []}
-
-
-def tenant_mapping(integration):
-    """Distinguish a client-supplied tenant, a trusted constant, and unknown mappings."""
-    if not isinstance(integration, dict):
-        return {"mode": "unverified", "tenant": None}
-    params = integration.get("requestParameters") or {}
-    headers = [value for key, value in params.items() if key.lower() == TENANT_HEADER]
-    kind = integration.get("type", "").lower()
-    if len(headers) == 1 and isinstance(headers[0], str):
-        value = headers[0]
-        if value.lower().startswith("method.request.header."):
-            return {"mode": "unbound", "tenant": None}
-        if kind == "http" and not integration.get("requestTemplates") and re.fullmatch(r"'[A-Za-z0-9._-]+'", value):
-            return {"mode": "fixed", "tenant": identifier(value[1:-1])}
-    if kind == "http_proxy" and not headers and not params and not integration.get("requestTemplates"):
-        return {"mode": "unbound", "tenant": None}
-    return {"mode": "unverified", "tenant": None}
-
-
-def route_authentication(spec, operation):
-    security = operation.get("security", spec.get("security", []))
-    if not isinstance(security, list) or not all(isinstance(item, dict) for item in security):
-        return None
-    if not security or any(not item for item in security):
-        return False
-    counts = network.iam_routes({
-        "paths": {"/": {"post": operation}},
-        "components": spec.get("components", {}), "security": security,
-    })
-    return True if counts["iam"] == 1 else None
-
-
-def deployed_writes(spec, api_arn, stage_name, approved):
-    paths = spec["paths"]
-    observations = []
-    for kind, path in WRITE_ROUTES.items():
-        methods = paths.get(path, {})
-        operation = methods.get("post", methods.get("x-amazon-apigateway-any-method"))
-        row = {"kind": kind, "observed": operation is not None, "authenticated": None,
-               "writer_scope": {"mode": "unverified", "roles": []},
-               "tenant_mapping": {"mode": "unverified", "tenant": None},
-               "approved": None if approved is None else [
-                   {"role": identifier(writer["role"]), "tenant": identifier(writer["tenant"])}
-                   for writer in approved if writer["route"] == kind]}
-        if operation is not None:
-            try:
-                row["authenticated"] = route_authentication(spec, operation)
-            except (CollectionError, AttributeError, KeyError, TypeError, ValueError):
-                pass
-            try:
-                row["writer_scope"] = writer_scope(spec.get("x-amazon-apigateway-policy"), api_arn, stage_name, path)
-            except (CollectionError, AttributeError, KeyError, TypeError, ValueError):
-                pass
-            try:
-                row["tenant_mapping"] = tenant_mapping(operation.get("x-amazon-apigateway-integration"))
-            except (AttributeError, TypeError, ValueError):
-                pass
-        observations.append(row)
-    return observations
-
-
-def read_stages(aws, region, account, partition, entries, problems):
-    # The existing metrics reader discovers the platform ingress by its RHOBS name.
-    apis = network.rows(network.read(aws, region, "apigateway", "get-rest-apis"), "items")
-    apis = [api for api in apis if "rhobs" in api["name"].lower()]
-    if not apis:
-        problems.append(f"{region}: no deployed telemetry gateway was discovered")
-    for api in apis:
-        api_id, name = api["id"], api["name"]
-        response = network.read(aws, region, "apigateway", "get-stages", "--rest-api-id", api_id)
-        stages = network.rows(response, "item")
-        if not stages:
-            problems.append(f"{region}: the telemetry gateway has no deployed stages")
-        api_arn = f"arn:{partition}:execute-api:{region}:{account}:{api_id}"
-        approved = entries.get(name)
-        for stage in stages:
-            try:
-                spec = network.stage_export(aws, region, api_id, stage)
-                routes = deployed_writes(spec, api_arn, stage["stageName"], approved)
-            except (RuntimeError, AttributeError, KeyError, OSError, TypeError, ValueError):
-                problems.append(f"{region}: a telemetry stage could not be verified")
-                continue
-            yield {"name": f"{region}/{name}/{stage['stageName']}", "routes": routes}
+def read_gateway(aws, definition, entries, identity):
+    region, name, stage_name = (definition[key] for key in ("region", "name", "stage"))
+    api = declared_rest_api(aws, definition)
+    stage = network.read(aws, region, "apigateway", "get-stage", "--rest-api-id", api["id"],
+                         "--stage-name", stage_name)
+    if stage["stageName"] != stage_name:
+        raise CollectionError("stage response does not match the declared telemetry stage")
+    partition = identity["Arn"].split(":")[1]
+    arn = f"arn:{partition}:execute-api:{region}:{identity['Account']}:{api['id']}"
+    spec = network.stage_export(aws, region, api["id"], stage)
+    observed = list(routes(spec, stage, arn, definition["telemetry-tenant-header"]))
+    write_paths = definition["telemetry-write-routes"]
+    if not set(write_paths) <= {row["path"] for row in observed if row["method"] == "POST"}:
+        raise CollectionError(f"{region}/{name}/{stage_name}: a declared telemetry POST route is absent")
+    document = spec.get("x-amazon-apigateway-policy", {"Statement": []})
+    return {"name": f"{region}/{name}/{stage_name}", "api": name, "tags": api.get("tags", {}),
+            "routes": observed, "statements": list(statements(document, arn)),
+            "expected": {"write_paths": write_paths, "assignments": list(writer_assignments(entries, definition))}}

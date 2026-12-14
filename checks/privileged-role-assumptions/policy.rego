@@ -6,93 +6,85 @@ applies if input.check == "privileged-role-assumptions"
 
 with_rule(id, text) := sprintf("%s [rule: %s]", [text, id])
 
-in_window(timestamp) if {
-	at := time.parse_rfc3339_ns(timestamp)
-	time.parse_rfc3339_ns(input.window.start) <= at
-	at < time.parse_rfc3339_ns(input.window.end)
+applies_to(region, _) if region == null
+applies_to(region, observed) if region == observed
+
+eligible(event) := {entry |
+	some entry in input.expected.approved
+	entry.role == event.role
+	applies_to(entry.region, event.region)
 }
 
-approved(session) if {
-	some path in input.paths
-	path.role_id == session.role_id
-	path.actor_id == session.actor_id
-	at := time.parse_rfc3339_ns(session.issued_at)
-	time.parse_rfc3339_ns(path.starts) <= at
-	at < time.parse_rfc3339_ns(path.expires)
+caller_approved(event) if {
+	some entry in eligible(event)
+	some pattern in entry.callers
+	glob.match(pattern, [":", "/"], event.caller)
 }
 
-corroborated_use(role) if {
-	some session in input.assumptions
-	session.role_id == role.id
-	session.role_verified
-	used := time.parse_rfc3339_ns(role.last_used_at)
-	session.expires_at != null
-	time.parse_rfc3339_ns(session.issued_at) <= used
-	used < time.parse_rfc3339_ns(session.expires_at)
+session_limit(event) := min(array.concat([input.expected.threshold_seconds],
+	[entry.session_limit_seconds | some entry in eligible(event)]))
+
+wide_resources(statement) if statement.not_resource
+wide_resources(statement) if "*" in statement.resources
+wide_actions(statement) if statement.not_action
+wide_actions(statement) if "*" in statement.actions
+wide_actions(statement) if "iam:*" in statement.actions
+
+privileged(role) if {
+	some id in input.roles[role].policy_ids
+	some statement in input.policies[id]
+	statement.effect == "Allow"
+	wide_resources(statement)
+	wide_actions(statement)
 }
 
-deny contains msg if {
-	applies
-	input.scope_verified
-	some role in input.roles
-	role.classified
-	some session in input.assumptions
-	session.role_id == role.id
-	session.role_verified
-	in_window(session.issued_at)
-	session.actor_id != null
-	not approved(session)
-	msg := with_rule("privileged-session.path", sprintf("Role %s session %s has no approved caller path", [role.name, session.id]))
+privileged(role) if {
+	some entry in input.expected.approved
+	entry.role == role
 }
 
-deny contains msg if {
-	applies
-	some role in input.roles
-	role.classified
-	some session in input.assumptions
-	session.role_id == role.id
-	session.role_verified
-	in_window(session.issued_at)
-	session.duration_evidence in {"expiration", "request"}
-	is_number(session.duration_seconds)
-	session.duration_seconds > 3600
-	msg := with_rule("privileged-session.duration", sprintf("Role %s session %s lasts %v seconds", [role.name, session.id, session.duration_seconds]))
+unapproved contains event if {
+	some event in input.assumptions
+	privileged(event.role)
+	not caller_approved(event)
 }
 
-deny contains msg if {
-	applies
-	some role in input.roles
-	role.classified
-	role.last_used_at != null
-	in_window(role.last_used_at)
-	not corroborated_use(role)
-	msg := with_rule("privileged-session.use-unverified", sprintf("Role %s was used at %s without a matching session", [role.name, role.last_used_at]))
+overlong contains event if {
+	some event in input.assumptions
+	privileged(event.role)
+	event.duration_seconds != null
+	event.duration_seconds > session_limit(event)
 }
 
-deny contains msg if {
-	applies
-	some problem in input.problems
-	msg := with_rule("privileged-session.evidence-unverified", problem)
+group_by_caller(events) := {group: matches |
+	groups := {{"role": event.role, "caller": event.caller} | some event in events}
+	some group in groups
+	matches := {event | some event in events; event.role == group.role; event.caller == group.caller}
+}
+
+session_message(group, events) := sprintf("%s: caller %s assumed %s in %d session(s), from %s to %s (source identities: %s)", [
+	input.target, group.caller, group.role, count(events), min(times), max(times), concat(", ", identities),
+]) if {
+	times := {event.time | some event in events}
+	identities := {event.source_identity | some event in events; event.source_identity != null}
 }
 
 deny contains msg if {
 	applies
-	some role in input.roles
-	some problem in role.problems
-	msg := with_rule("privileged-session.evidence-unverified", sprintf("Role %s: %s", [role.name, problem]))
+	some group, events in group_by_caller(unapproved)
+	msg := with_rule("assumptions.unapproved-caller", session_message(group, events))
 }
 
 deny contains msg if {
 	applies
-	some scan in input.scans
-	some problem in scan.problems
-	msg := with_rule("privileged-session.evidence-unverified", sprintf("%s: %s", [scan.region, problem]))
+	some group, events in group_by_caller(overlong)
+	durations := {event.duration_seconds | some event in events}
+	limits := {session_limit(event) | some event in events}
+	msg := with_rule("assumptions.session-too-long", sprintf("%s, maximum %d seconds (limits %v)", [session_message(group, events), max(durations), sort(limits)]))
 }
 
 deny contains msg if {
 	applies
-	some session in input.assumptions
-	in_window(session.issued_at)
-	some problem in session.problems
-	msg := with_rule("privileged-session.evidence-unverified", sprintf("Session %s: %s", [session.id, problem]))
+	some reason in input.incomplete
+	msg := with_rule("assumptions.incomplete", reason)
 }

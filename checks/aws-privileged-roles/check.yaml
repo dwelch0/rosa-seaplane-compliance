@@ -1,0 +1,40 @@
+id: aws-privileged-roles
+title: Administrator-equivalent IAM principals
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-ELP
+  why: Flags administrator-equivalent IAM access outside reviewed roles.
+- id: KSI-CNA-DFP
+  why: Compares privileged role trust and maximum session settings against reviewed expectations.
+description: Checks administrator-equivalent identity policies, approved roles, role trust and
+  maximum session settings in each account.
+limits:
+- Administrator equivalence includes broad identity policy grants with conditions or resource exclusions. Permission
+  boundaries, explicit denies, resource policies and organization policies require separate
+  evaluation of effective access.
+- Group policies are evaluated through each member. Unassigned policies require separate review.
+- Evidence retains wildcard action entries and the original action count per statement.
+  Attached policies in the AWS service-role policy path are counted and skipped.
+- Role records from all region scopes identify roles to assess. Only region-independent
+  records can approve an account-wide IAM grant or trust policy.
+- Reviewed account-scoped iam-trust exceptions can cover conditional wildcard trust for an exact role name.
+  Trust conditions and service identities require separate evaluation.
+rules:
+  privileged-roles.unapproved-admin:
+    kind: violation
+    title: A principal has unapproved administrator-equivalent access
+    fix: Remove broad grants or restrict them to a reviewed role.
+  privileged-roles.session-too-long:
+    kind: violation
+    title: A privileged role allows sessions longer than the configured maximum
+    fix: Set the role's maximum session duration to the environment limit.
+  privileged-roles.trust-unapproved:
+    kind: violation
+    title: A privileged role trusts an unapproved principal
+    fix: Restrict the role's trust policy to the reviewed principal list.
+  privileged-roles.trust-wildcard:
+    kind: violation
+    title: A role trusts a wildcard principal
+    fix: Replace the wildcard with named principals and review the role's trust policy.

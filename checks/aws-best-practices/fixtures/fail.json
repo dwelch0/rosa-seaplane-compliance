@@ -1,0 +1,33 @@
+{
+  "check": "aws-best-practices",
+  "target": "example",
+  "collected_at": "2026-01-03T03:04:05Z",
+  "regions": [
+    {
+      "region": "us-west-2",
+      "findings": [
+        {
+          "control": "KMS.3",
+          "title": "KMS key scheduled for deletion",
+          "resource": "example-key",
+          "severity": "HIGH"
+        }
+      ],
+      "severity_counts": {
+        "HIGH": 1
+      },
+      "outside_standard": 0
+    }
+  ],
+  "expected": {
+    "fail_severities": [
+      "HIGH",
+      "CRITICAL"
+    ],
+    "exceptions": [],
+    "provenance": {
+      "local": true,
+      "file": "exceptions.yaml"
+    }
+  }
+}

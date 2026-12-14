@@ -13,14 +13,19 @@ import aws_access  # noqa: E402
 import environment  # noqa: E402
 
 # Fake account IDs are built at run time: no 12-digit number is ever committed.
-CENTRAL, REGIONAL, MC01, MC02 = ("1" * 12, "2" * 12, "3" * 12, "4" * 12)
+CENTRAL, REGIONAL, MC01, MC02, COMPLIANCE = ("1" * 12, "2" * 12, "3" * 12, "4" * 12, "5" * 12)
+
+
+BOUNDARY = {"hcp": "6" * 12, "dr": "7" * 12, "log": "8" * 12, "dns00": "9" * 12}
 
 
 def snapshot(tmp: Path, mc02=False) -> Path:
     mcs = {"mc01": MC01, **({"mc02": MC02} if mc02 else {})}
     p = tmp / "terragrunt-accounts.json"
-    p.write_text(json.dumps({"control_account_id": CENTRAL,
-                             "us-east-1": {"rc_account_id": REGIONAL, "mc_account_ids": mcs}}))
+    p.write_text(json.dumps({"control_account_id": CENTRAL, "us-east-1": {
+        "rc_account_id": REGIONAL, "mc_account_ids": mcs, "hcp_account_id": BOUNDARY["hcp"],
+        "dr_account_id": BOUNDARY["dr"], "log_account_id": BOUNDARY["log"],
+        "dns_zone_account_ids": {"00": BOUNDARY["dns00"]}, "compliance_account_id": COMPLIANCE}}))
     return p
 
 
@@ -33,7 +38,8 @@ class Resolution(unittest.TestCase):
     def test_accounts_resolve_from_the_snapshot_paths(self):
         env = environment.load("integration", {})
         got = aws_access.resolve_accounts(env, snapshot(self.dir))
-        self.assertEqual(got, {"central": CENTRAL, "regional": REGIONAL, "management-mc01": MC01})
+        self.assertEqual(got, {"central": CENTRAL, "regional": REGIONAL, "management-mc01": MC01, **BOUNDARY,
+                               "compliance": COMPLIANCE})
 
     def test_stage_resolves_both_management_accounts(self):
         env = environment.load("stage", {})
@@ -62,14 +68,15 @@ class Resolution(unittest.TestCase):
     def test_describe_never_exposes_ids(self):
         env = environment.load("integration", {})
         out = aws_access.describe(env, {"RSC_ACCOUNTS_FILE": str(snapshot(self.dir))})
-        self.assertEqual(out["resolved"], {"central": True, "regional": True, "management-mc01": True})
+        self.assertTrue(all(out["resolved"].values()))
+        self.assertEqual(len(out["resolved"]), 8)
         self.assertNotIn(CENTRAL, json.dumps(out))
 
 
 class Config(unittest.TestCase):
     def text(self):
         env = environment.load("integration", {})
-        accounts = {"central": CENTRAL, "regional": REGIONAL, "management-mc01": MC01}
+        accounts = {"central": CENTRAL, "regional": REGIONAL, "management-mc01": MC01, "compliance": COMPLIANCE}
         return aws_access.config_text(env, accounts, Path("/seaplane"))
 
     def test_admin_profile_logs_in_with_the_platforms_saml_helper(self):
@@ -80,10 +87,18 @@ class Config(unittest.TestCase):
         t = self.text()
         self.assertIn(f"[profile rsc-regional-admin]\nrole_arn = arn:aws:iam::{REGIONAL}:role/rosa-seaplane-account-admin\nsource_profile = rsc-admin", t)
 
-    def test_readonly_profiles_chain_from_their_accounts_admin_profile(self):
+    def test_readonly_profiles_chain_from_the_runner_without_admin(self):
         t = self.text()
+        self.assertIn(f"[profile rsc-compliance-jump]\ncredential_process = uv run /seaplane/scripts/dev/cached_saml_credentials_process.py {CENTRAL} {CENTRAL}-rosa-seaplane-compliance-jump", t)
+        self.assertIn(f"[profile rsc-runner]\nrole_arn = arn:aws:iam::{COMPLIANCE}:role/rosa-seaplane-compliance-runner\nsource_profile = rsc-compliance-jump", t)
+        self.assertIn(f"[profile rsc-regional-ro]\nrole_arn = arn:aws:iam::{REGIONAL}:role/rosa-seaplane-compliance-readonly\nsource_profile = rsc-runner", t)
+        self.assertIn(f"[profile rsc-central-ro]\nrole_arn = arn:aws:iam::{CENTRAL}:role/rosa-seaplane-compliance-readonly\nsource_profile = rsc-runner", t)
+
+    def test_environments_without_a_runner_entry_chain_from_the_admin_profile(self):
+        env = {**environment.load("integration", {}), "runner_saml_role": None}
+        t = aws_access.config_text(env, {"central": CENTRAL, "regional": REGIONAL}, Path("/seaplane"))
+        self.assertNotIn("rsc-runner", t)
         self.assertIn(f"[profile rsc-regional-ro]\nrole_arn = arn:aws:iam::{REGIONAL}:role/rosa-seaplane-compliance-readonly\nsource_profile = rsc-regional-admin", t)
-        self.assertIn(f"[profile rsc-central-ro]\nrole_arn = arn:aws:iam::{CENTRAL}:role/rosa-seaplane-compliance-readonly\nsource_profile = rsc-admin", t)
 
     def test_profile_naming(self):
         self.assertEqual(aws_access.admin_profile("central"), "rsc-admin")
@@ -96,7 +111,7 @@ class Config(unittest.TestCase):
             "RSC_AUDIT_ARCHIVE_ROLE_ARN": role, "RSC_AUDIT_ARCHIVE_BUCKET": "example-log-archive",
         })
         env = environment.load("integration", {})
-        accounts = {"central": CENTRAL, "regional": REGIONAL, "management-mc01": MC01}
+        accounts = {"central": CENTRAL, "regional": REGIONAL, "management-mc01": MC01, "compliance": COMPLIANCE}
         config = aws_access.config_text(env, accounts, Path("/seaplane"), archive)
         self.assertEqual(archive["owner"], MC02)
         self.assertIn(f"[profile rsc-audit-archive]\nrole_arn = {role}\n"

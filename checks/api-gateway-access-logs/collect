@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Read stage logging configuration and review observed caller identities."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import logs_insights
+from collectors.aws.client import Aws
+from collectors.aws.gateway import access_log_template, declared_rest_api
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for, parse_time
+from tool import environment
+
+PERIOD = 300
+COUNTS = ("records", "forwarded", "missing_caller", "forbidden", "throttled", "server_errors")
+
+
+def expression(keys):
+    def matches(alias, pattern):
+        return " or ".join(f'coalesce(entry.`{key}`, "") like /{pattern}/' for key in keys.get(alias, []))
+
+    integration = " or ".join(filter(None, (matches("integration_status", r"^[1-5][0-9]{2}$"),
+                                             matches("integration_latency", r"^[0-9]+$")))) or "0 = 1"
+    caller = matches("caller", r"^[A-Za-z0-9][A-Za-z0-9:\/+=,.@_-]*$") or "0 = 1"
+    request_id = matches("request_id", r"^.+$") or "1 = 1"
+    status = ", ".join(f"entry.`{key}`" for key in keys.get("status", []))
+    status = f'coalesce({status}, "")' if status else '""'
+    return f'''fields jsonParse(@message) as entry
+| fields if({integration}, 1, 0) as integrated, if({caller}, 1, 0) as identified,
+  {status} as response, if({request_id}, 0, 1) as unreadable
+| stats count(*) as records, sum(integrated) as forwarded,
+  sum(if(integrated = 1 and identified = 0, 1, 0)) as missing_caller,
+  sum(if(response like /^403$/, 1, 0)) as forbidden,
+  sum(if(response like /^429$/, 1, 0)) as throttled,
+  sum(if(response like /^5[0-9]{{2}}$/, 1, 0)) as server_errors,
+  sum(unreadable) as unparsed by bin(5m) as interval'''
+
+
+def log_bins(aws, definition, window, keys):
+    result = logs_insights.query(aws, region=definition["region"], log_group=definition["access-log-group"],
+                                start=window["start"], end=window["end"], expression=expression(keys), aggregate=True)
+    start, end = (parse_time(window[key]) for key in ("start", "end"))
+    bins = {}
+    for row in result["rows"]:
+        timestamp = parse_time(row["interval"])
+        offset = (timestamp - start).total_seconds()
+        if not start <= timestamp < end or offset % PERIOD:
+            raise CollectionError("access-log count does not identify a UTC interval in the window")
+        bins[int(offset // PERIOD)] = {key: int(row[key]) for key in COUNTS}
+    if len(bins) != len(result["rows"]) or sum(row["records"] for row in bins.values()) != result["statistics"]["recordsMatched"]:
+        raise CollectionError("access-log counts could not be verified by interval")
+    return bins, sum(int(row["unparsed"]) for row in result["rows"])
+
+
+def inspect(aws, definition, window, incomplete):
+    name, region, stage = (definition[key] for key in ("name", "region", "stage"))
+    group = definition["access-log-group"]
+    api = declared_rest_api(aws, definition)
+    settings = aws.call("apigateway", "get-stage", "--region", region, "--rest-api-id", api["id"],
+                        "--stage-name", stage, region=region).get("accessLogSettings", {})
+    groups = aws.list("logs", "describe-log-groups", "logGroups", "--log-group-name-prefix", group, region=region)
+    arn, = [item.get("logGroupArn") or item["arn"] for item in groups if item["logGroupName"] == group] or [""]
+    fields, keys, variables = access_log_template(settings.get("format", ""))
+    if keys is None:
+        incomplete.append(f"{region}/{name}/{stage}: access log format could not be decoded as flat JSON")
+    logs = {}
+    if arn:
+        try:
+            logs, unreadable = log_bins(aws, definition, window, keys or {})
+            if unreadable:
+                incomplete.append(f"{region}/{name}/{stage}: {unreadable} records did not match the current log format")
+        except logs_insights.LogsInsightsError as error:
+            if "result cap" not in str(error):
+                raise
+            incomplete.append(f"{region}/{name}/{stage}: access-log query reached its row cap")
+    return {"name": name, "region": region, "stage": stage, "destination": settings.get("destinationArn", "").removesuffix(":*"),
+            "fields": fields, "variables": variables,
+            "expected": {"destination": arn.removesuffix(":*"), "group": group, "authentication": definition["authentication"]},
+            "intervals": [{"index": index, **logs[index]} for index in sorted(logs)]}
+
+
+def collect(target):
+    config = environment.load()
+    definition = environment.gateway(config, target)
+    window = day_for(os.environ["RSC_DATE"])
+    aws = Aws(os.environ["AWS_PROFILE"])
+    incomplete = []
+    gateway = inspect(aws, definition, window, incomplete)
+    return envelope(target, gateways=[gateway], incomplete=incomplete)
+
+
+if __name__ == "__main__":
+    run(collect)

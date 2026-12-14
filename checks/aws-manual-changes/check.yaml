@@ -1,0 +1,46 @@
+id: aws-manual-changes
+title: AWS management writes
+kind: event
+targets: accounts
+frequency: daily
+description: Reviews successful AWS management writes for approved actors and event-specific
+  permissions on sensitive actions.
+requirements:
+- id: KSI-CMT-LMC
+  why: Records when and by whom AWS management changes were made.
+- id: KSI-CMT-RMV
+  why: Flags infrastructure changes outside approved automation and service paths.
+- id: KSI-IAM-AAM
+  why: Flags identity creation and permission changes outside authorized writer paths.
+- id: KSI-MLA-RVL
+  why: Evaluates the day's successful management write activity for review.
+- id: KSI-SVC-ACM
+  why: Flags changes to protections such as logging, encryption keys and access policies.
+limits:
+- Covers successful management writes in the UTC day in all regions enabled at collection.
+  The event history API selects management writes at the source. Returned read-only, failed,
+  out-of-window, out-of-scope and duplicate records are excluded and counted by region.
+- Queries declared CloudTrail log groups for their own region only. Uses regional event history
+  when the log group is undeclared, access is denied or no in-scope writes were found in its logs.
+  The evidence records the source used. Trail delivery and event selectors require separate verification.
+- An API page or log query cap leaves coverage incomplete and retains observed writes. Read or
+  projection failures exit with a collection error.
+- Role and IAM user names are matched only within their owning account, and regional approvals
+  apply only in the named region and require an approved entry. Unidentified actors stay visible. AWS service identities require exact permission for
+  sensitive changes. The register entry ID, class, source reference and revision identify the
+  approval reviewed for audit.
+- Covers the sensitive events listed in the policy. Deployment correlation, operator authorization
+  and workload data events require separate evidence.
+rules:
+  cloud-changes.unreviewed-writer:
+    kind: violation
+    title: An unreviewed identity made an AWS management change
+    fix: Investigate the actor and use a reviewed automation path for the change.
+  cloud-changes.sensitive-change:
+    kind: violation
+    title: An AWS management change lacks permission for a sensitive event
+    fix: Investigate the change and restrict it to an identity reviewed for that exact action.
+  cloud-changes.incomplete:
+    kind: incomplete
+    title: AWS management write history reached a collection limit
+    fix: Recover the remaining regional CloudTrail evidence before relying on the day's review.

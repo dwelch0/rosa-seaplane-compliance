@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Read one gateway stage's request attempts and corresponding application events."""
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors import api_audit, loki
+from collectors.aws import logs_insights
+from collectors.aws.client import Aws
+from collectors.aws.gateway import declared_rest_api
+from collectors.kube_metrics import cluster_metrics
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for, fmt, parse_time
+from tool import environment
+
+
+def log_projection(aws, definition):
+    region, group = definition["region"], definition["access-log-group"]
+    api = declared_rest_api(aws, definition)
+    settings = aws.call("apigateway", "get-stage", "--region", region, "--rest-api-id", api["id"],
+                        "--stage-name", definition["stage"], region=region).get("accessLogSettings", {})
+    groups = aws.list("logs", "describe-log-groups", "logGroups", "--log-group-name-prefix", group, region=region)
+    arns = [(row.get("logGroupArn") or row["arn"]).removesuffix(":*")
+            for row in groups if row["logGroupName"] == group]
+    if len(arns) != 1 or settings.get("destinationArn", "").removesuffix(":*") != arns[0]:
+        return None, "gateway stage does not use the declared access log group"
+    keys = api_audit.template_fields(settings.get("format", ""))
+    return keys, None if keys else "gateway stage lacks the correlation ID, caller, method or integration fields"
+
+
+def gateway_observations(aws, definition, window, incomplete):
+    keys, issue = log_projection(aws, definition)
+    if issue:
+        incomplete.append(issue)
+        return {}, dict(records=0, forwarded=0, gateway_only=0, unclassified=0)
+    try:
+        result = logs_insights.query(aws, region=definition["region"], log_group=definition["access-log-group"],
+                                    start=window["start"], end=window["end"], expression="fields @timestamp, @message")
+        raw = result["rows"]
+    except logs_insights.LogsInsightsRowLimit as error:
+        incomplete.append("gateway access log query reached its record limit")
+        raw = error.rows
+    groups, counts = api_audit.gateway_rows(raw, keys)
+    if counts["unclassified"]:
+        incomplete.append(f"{counts['unclassified']} gateway records lack unambiguous correlation or request facts")
+    return groups, counts
+
+
+def application_observations(client, labels, window, seconds, candidates, incomplete, now_ns):
+    pad = seconds * loki.NANOSECOND
+    start, end = [int(parse_time(window[key]).timestamp()) * loki.NANOSECOND for key in ("start", "end")]
+    start, desired_end = start - pad, end + pad
+    raw, complete = loki.read_window(client, labels, f'"{api_audit.EVENT}"', start, min(desired_end, now_ns))
+    if not complete:
+        incomplete.append("application log query reached a range or request limit")
+    if now_ns < desired_end:
+        incomplete.append("application log collection ended before the correlation window elapsed")
+        complete = False
+    groups, invalid = api_audit.application_rows(raw, candidates)
+    if invalid:
+        incomplete.append(f"{invalid} application completion records lack required audit facts")
+    counts = {"records": len(raw), "unclassified": invalid, "complete": complete and not invalid,
+              "start": fmt(parse_time(start // loki.NANOSECOND)), "end": fmt(parse_time(min(desired_end, now_ns) // loki.NANOSECOND))}
+    return groups, counts
+
+
+def collect(target, aws=None, client=None, config=None, now_ns=None):
+    config = environment.load() if config is None else config
+    definition = environment.gateway(config, target)
+    window = day_for(os.environ["RSC_DATE"])
+    scope = config["api-audit"]
+    if not scope:
+        raise CollectionError("no application audit source is declared for the environment")
+    if not definition.get("cluster-deletion-route"):
+        raise CollectionError("gateway target is outside the declared application scope")
+    labels = {"cluster_name": scope["cluster"], "namespace": scope["namespace"], "container": scope["container"]}
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    incomplete = []
+    gateway, gateway_counts = gateway_observations(aws, definition, window, incomplete)
+    seconds = scope["correlation-seconds"]
+    client = cluster_metrics(config, scope["cluster"], factory=loki.Loki) if client is None else client
+    app, app_counts = application_observations(client, labels, window, seconds, gateway.keys(), incomplete,
+                                               time.time_ns() if now_ns is None else now_ns)
+    requests = api_audit.bounded_pairs(gateway, app)
+    if len(requests) != len(gateway):
+        incomplete.append("request observations exceeded the evidence size budget")
+    return envelope(target, gateway=gateway_counts, application=app_counts, requests=requests, incomplete=incomplete,
+                    expected={"correlation_seconds": seconds, "labels": labels})
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

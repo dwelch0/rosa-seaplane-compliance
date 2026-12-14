@@ -2,14 +2,14 @@ id: KSI-IAM-SNU
 owner: platform-team
 reviewed: false
 measures: >-
-  The IAM credential report identifies active access keys for root and IAM users. For each existing key,
-  CloudTrail management events show use during the selected UTC day. IAM’s last-used record provides a cross-check.
+  The AWS credential check identifies standing access keys and console passwords. The EKS audit
+  review flags successful requests that used legacy Secret-backed service-account tokens.
 automation: >-
-  Read-only collectors query AWS, retry throttled lookups and flag incomplete reads or conflicting records.
-  Deleted keys, data-plane activity and subsequent use of assumed-role sessions fall outside this evidence.
+  Each daily run reads the IAM credential and account inventories and the audit log of each declared
+  cluster. The review checks credential report freshness and hourly audit coverage.
 validation: >-
-  Tests cover active keys, recorded use, clean inventories and incomplete reads. The role’s permissions are
-  checked for read access and denied writes. Findings can be reproduced from saved evidence.
-  Daily collection is planned and currently runs manually from a developer laptop.
+  Tests cover active keys, console passwords, stale reports and legacy-token use. Integration
+  reports record how the observed facts were assessed.
 gaps:
-- 'Not yet measured: non-AWS identities (GitHub tokens, Kubernetes service accounts).'
+- Separate evidence is needed for use of standing AWS keys, GitHub tokens, credentials outside the
+  declared clusters, and credentials created and removed between state observations.

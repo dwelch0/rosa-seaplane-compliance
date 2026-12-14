@@ -14,8 +14,11 @@ written into this repository:
 Profiles in the temporary config (names only, no IDs):
   rsc-admin              SAML login into the control (central) account
   rsc-<account>-admin    admin role in a child account, chained from rsc-admin
-  rsc-<account>-ro       the compliance read-only role (environments/aws-readonly-role.yaml),
-                         chained from the account's admin profile
+  rsc-compliance-jump    SAML login into the control account with runner-saml-role, which may
+                         only assume the compliance runner
+  rsc-runner             the compliance runner role, chained from rsc-compliance-jump
+  rsc-<account>-ro       the compliance read-only role, chained from rsc-runner. Environments
+                         without runner-saml-role chain it from the account's admin profile.
 
     aws_access.py exec --env integration -- <command ...>
         run a command with that temporary config in AWS_CONFIG_FILE; it is removed afterwards
@@ -38,6 +41,7 @@ import environment  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 ADMIN_ROLE = "rosa-seaplane-account-admin"
 READONLY_ROLE = "rosa-seaplane-compliance-readonly"
+RUNNER_ROLE = "rosa-seaplane-compliance-runner"
 AUDIT_ARCHIVE_PROFILE = "rsc-audit-archive"
 ID_RE = re.compile(r"[0-9]{12}")
 ROLE_ARN = re.compile(r"arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+")
@@ -116,6 +120,14 @@ def config_text(env: dict, accounts: dict, seaplane: Path, archive=None) -> str:
     out = [f"[profile rsc-admin]\n"
            f"credential_process = uv run {helper} {central} {central}-{env['saml_role']}\n"
            f"region = {region}\nduration_seconds = 3600\n"]
+    runner = env.get("runner_saml_role")
+    if runner:
+        compliance = accounts["compliance"]
+        out.append(f"[profile rsc-compliance-jump]\n"
+                   f"credential_process = uv run {helper} {central} {central}-{runner}\n"
+                   f"region = {region}\nduration_seconds = 3600\n")
+        out.append(f"[profile rsc-runner]\nrole_arn = arn:aws:iam::{compliance}:role/{RUNNER_ROLE}\n"
+                   f"source_profile = rsc-compliance-jump\nregion = {region}\nduration_seconds = 3600\n")
     for name, acct in accounts.items():
         admin = "rsc-admin"
         if name != "central":
@@ -124,7 +136,7 @@ def config_text(env: dict, accounts: dict, seaplane: Path, archive=None) -> str:
                        f"source_profile = rsc-admin\nregion = {region}\nduration_seconds = 3600\n")
         reader = readonly_profile(name)
         out.append(f"[profile {reader}]\nrole_arn = arn:aws:iam::{acct}:role/{READONLY_ROLE}\n"
-                   f"source_profile = {admin}\nregion = {region}\n")
+                   f"source_profile = {'rsc-runner' if runner else admin}\nregion = {region}\n")
     if archive:
         out.append(f"[profile {AUDIT_ARCHIVE_PROFILE}]\nrole_arn = {archive['role_arn']}\n"
                    f"source_profile = {readonly_profile('central')}\nregion = {region}\nduration_seconds = 3600\n")

@@ -1,26 +1,40 @@
-check:        "rate-limit-enforcement"
-target:       string
-collected_at: string
-covers_date:  string
-regions: [...{
-	region: string
-	rules: [...{name: string, health: string, state: null | string}]
-	expected_pods:         null | (int & >=0)
-	observed_pods:         null | (int & >=0)
-	missing_pods:          null | (int & >=0)
-	requests:              null | (number & >=0)
-	observed_firing:       null | bool
-	coverage_minutes:      null | (int & >=0 & <=1440)
-	fail_open_seconds:     null | (int & >=0)
-	gateway_requests:      null | (int & >=0)
-	gateway_client_errors: null | (int & >=0)
-	middleware?: {
-		disabled_pods: int & >=0
-		bypasses: {
-			disabled:         number & >=0
-			missing_identity: number & >=0
-			exempt:           number & >=0
-		}
+import "time"
+
+check: "rate-limit-enforcement"
+target: string & !=""
+collected_at: time.Time
+covers_date: string & =~"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+observations: [#Scope]
+
+#Scope: {
+	rules: [...#Rule]
+	alert_peak: null | 0 | 1
+	evaluation: #Evaluation
+	running_pods: [...string & !=""]
+	enabled: [...#Pod]
+	expected: {
+		rules: [string & !="", ...string & !=""]
+		alert: string & !=""
+		evaluation_samples: int & >0
 	}
-	problems: [...string]
-}]
+}
+
+#Evaluation: {
+	interval_seconds: null | (number & >0)
+	age_samples: int & >=0
+	failure_samples: int & >=0
+	oldest_seconds: null | number
+	newest_seconds: null | number
+	highest_failure_delta: null | (number & >=0)
+}
+
+#Rule: {
+	name: string & !=""
+	health: string & !=""
+	last_error: string
+}
+
+#Pod: {
+	pod: string & !=""
+	value: 0 | 1
+}

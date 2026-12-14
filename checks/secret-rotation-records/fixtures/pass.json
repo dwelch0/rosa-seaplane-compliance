@@ -1,0 +1,25 @@
+{
+  "check": "secret-rotation-records",
+  "target": "example",
+  "collected_at": "2026-01-02T00:00:00Z",
+  "regions": [
+    "example-region"
+  ],
+  "replicas_skipped": 0,
+  "expected": {
+    "records": [],
+    "provenance": {
+      "local": true,
+      "file": "secret-rotation.yaml"
+    }
+  },
+  "secrets": [
+    {
+      "region": "example-region",
+      "name": "demo",
+      "rotation_enabled": true,
+      "current_version_id": null,
+      "current_version_created_at": null
+    }
+  ]
+}

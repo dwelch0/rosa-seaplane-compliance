@@ -4,8 +4,7 @@ import csv
 import io
 import time
 
-from collectors.aws.client import Aws, AwsError
-from collectors.runtime import CollectionError
+from collectors.aws.client import Aws
 
 REQUIRED = ("user", "access_key_1_active", "access_key_2_active")
 ROOT_ROW = "<root_account>"
@@ -38,9 +37,8 @@ def credential_report_principals(report: dict) -> list:
     for row in reader:
         user = row["user"]
         credentials = [
-            {"credential_type": "access-key", "long_term": True,
-             "active": parse_bool(row[f"access_key_{n}_active"], f"access_key_{n}_active", user)}
-            for n in (1, 2)
+            {"active": parse_bool(row[column], column, user)}
+            for column in REQUIRED[1:]
         ]
         principal = {"principal_type": "root" if user == ROOT_ROW else "iam-user",
                      "name": "root" if user == ROOT_ROW else user, "credentials": credentials}
@@ -53,42 +51,13 @@ def credential_report_principals(report: dict) -> list:
     return principals
 
 
-def list_keys(aws: Aws) -> list:
-    try:
-        users = aws.call("iam", "list-users").get("Users") or []
-        keys = []
-        for user in users:
-            meta = aws.call("iam", "list-access-keys", "--user-name", user["UserName"]).get("AccessKeyMetadata") or []
-            for k in meta:
-                keys.append({"principal": user["UserName"], "key_id": k["AccessKeyId"], "active": k.get("Status") == "Active"})
-        return keys
-    except AwsError as e:
-        raise CollectionError(f"could not list the account's access keys: {e}") from None
-
-
 def account_summary(aws: Aws) -> dict:
-    try:
-        summary = aws.call("iam", "get-account-summary").get("SummaryMap")
-    except AwsError as e:
-        raise CollectionError(f"could not read the account summary: {e}") from None
-    if summary is None:
-        return {}
-    if not isinstance(summary, dict):
-        raise CollectionError("invalid IAM account summary")
-    return summary
-
-
-def root_has_keys(aws: Aws) -> bool:
-    return int(account_summary(aws).get("AccountAccessKeysPresent", 0)) > 0
-
-
-def last_used(aws: Aws, key_id: str) -> dict:
-    return aws.call("iam", "get-access-key-last-used", "--access-key-id", key_id).get("AccessKeyLastUsed") or {}
+    return aws.call("iam", "get-account-summary")["SummaryMap"]
 
 
 def credential_report(aws: Aws, tries: int, wait: float) -> dict:
     for attempt in range(tries):
-        state = aws.call("iam", "generate-credential-report").get("State")
+        state = aws.call("iam", "generate-credential-report")["State"]
         if state == "COMPLETE":
             return aws.call("iam", "get-credential-report")
         if attempt + 1 < tries:

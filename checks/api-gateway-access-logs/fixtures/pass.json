@@ -1,0 +1,15 @@
+{
+  "check": "api-gateway-access-logs",
+  "target": "example",
+  "collected_at": "2026-01-03T00:00:00Z",
+  "covers_date": "2026-01-02",
+  "gateways": [{
+    "name": "example-gateway", "region": "us-west-2", "stage": "test-stage",
+    "destination": "example-destination",
+    "fields": ["request_id", "caller", "method", "resource", "status", "request_time", "source_ip", "integration_status"],
+    "variables": ["$context.requestId", "$context.identity.caller", "$context.httpMethod", "$context.resourcePath", "$context.status", "$context.requestTime", "$context.identity.sourceIp", "$context.integration.status"],
+    "expected": {"destination": "example-destination", "group": "/example/access", "authentication": "aws-iam"},
+    "intervals": [{"index": 0, "records": 99, "forwarded": 95, "missing_caller": 0, "forbidden": 1, "throttled": 2, "server_errors": 0}]
+  }],
+  "incomplete": []
+}

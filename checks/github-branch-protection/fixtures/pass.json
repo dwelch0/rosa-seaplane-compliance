@@ -1,0 +1,13 @@
+{
+  "check": "github-branch-protection",
+  "target": "example/project",
+  "collected_at": "2026-02-02T03:00:00Z",
+  "branch": "main",
+  "protected": true,
+  "required_contexts": ["verify"],
+  "force_push_allowed": false,
+  "applies_to_admins": true,
+  "bypass_actors": [],
+  "review_gate": {"github_required_reviews": 1, "merge_bot_requires_labels": false},
+  "expected": {"required_contexts": ["verify"], "merge_gate_context": "gate"}
+}

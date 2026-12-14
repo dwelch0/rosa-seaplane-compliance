@@ -1,0 +1,47 @@
+{
+  "check": "workload-redundancy",
+  "target": "example",
+  "collected_at": "2026-04-20T05:30:00Z",
+  "workloads": [
+    {
+      "kind": "Deployment",
+      "namespace": "platform",
+      "name": "worker",
+      "desired": 2,
+      "current": 2
+    }
+  ],
+  "budgets": [
+    {
+      "namespace": "platform",
+      "name": "worker",
+      "desired": 2,
+      "current": 2
+    }
+  ],
+  "topology": {
+    "series_complete": true,
+    "nodes": [
+      {
+        "name": "node-a",
+        "zone": "zone-a"
+      },
+      {
+        "name": "node-b",
+        "zone": "zone-b"
+      }
+    ]
+  },
+  "excluded_hosted_objects": 0,
+  "incomplete": [],
+  "expected": {
+    "exceptions": [],
+    "provenance": {
+      "repository": "example/private",
+      "path": "exceptions.yaml",
+      "branch": "main",
+      "revision": "example",
+      "blob": "example"
+    }
+  }
+}

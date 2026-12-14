@@ -1,0 +1,25 @@
+id: aws-security-group-egress
+title: AWS security group outbound rules
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-RNT
+  why: Identifies explicit outbound security group rules permitting all traffic or all TCP or UDP ports to the internet.
+description: Inventories security group outbound rules and checks for unrestricted internet access
+  that lacks a reviewed exception.
+limits:
+- Covers every security group in the account's enabled regions. Evaluates all-protocol rules and combined
+  TCP or UDP ranges against IPv4 and IPv6 destinations with a prefix of zero or one.
+- Exceptions can select a group ID or a `vpc-id/group-name` pair. An unresolved prefix list leaves
+  coverage incomplete and known destinations remain visible. Peer groups, route tables, effective reachability,
+  inbound rules and endpoint policies require separate evidence.
+rules:
+  egress.unrestricted:
+    kind: violation
+    title: A security group allows unrestricted internet egress
+    fix: Scope the outbound rule to the destinations and ports needed by the workload.
+  egress.incomplete:
+    kind: incomplete
+    title: A referenced prefix list could not be resolved
+    fix: Verify that the list is available and the collector can read its entries.

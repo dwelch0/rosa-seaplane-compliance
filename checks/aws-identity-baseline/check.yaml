@@ -1,0 +1,34 @@
+id: aws-identity-baseline
+title: AWS identity baseline controls
+description: Evaluates Security Hub assessments of AWS identity policy settings and active IAM Access Analyzer unused-access
+  findings.
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-ELP
+  why: Checks overly broad identity grants and detects unused identities and permissions reported by IAM Access Analyzer.
+limits:
+- Covers the listed controls and active unused-access findings in the AWS regions declared for the environment. Findings do
+  not establish which analyzers are deployed or whether their feed is complete.
+- Counts IAM Access Analyzer findings of other types as out of scope. The listed identity controls do not establish effective
+  permissions for every principal and resource.
+- Uses the source's active findings. Finding update time is retained for review. Assessment freshness is not graded until
+  evaluation cadence is verified.
+rules:
+  controls.not-enabled:
+    kind: incomplete
+    title: A required Security Hub control is disabled
+    fix: Enable the listed control in the assessed region.
+  controls.not-assessed:
+    kind: incomplete
+    title: A required Security Hub assessment is unavailable
+    fix: Check the control's recording prerequisites and review its assessment in Security Hub.
+  controls.failed:
+    kind: violation
+    title: A required Security Hub control failed
+    fix: Review the control and failing resource in Security Hub.
+  access.unused:
+    kind: violation
+    title: IAM Access Analyzer reports unused access
+    fix: Confirm the finding and remove unused identities or narrow the unused grants.

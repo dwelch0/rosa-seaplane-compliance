@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Read public endpoint configuration from each enabled AWS region and CloudFront."""
+
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import dos, network
+from collectors.aws.client import Aws
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import CollectionError, envelope, run
+from tool import environment
+
+
+def domains(aws, region):
+    policies = {}
+    for row in aws.list("apigateway", "get-domain-names", "items", region=region):
+        if network.public_endpoint(row):
+            policies.setdefault(row["domainName"], set()).add(row["securityPolicy"])
+    for row in aws.list("apigatewayv2", "get-domain-names", "Items", region=region):
+        names = policies.setdefault(row["DomainName"], set())
+        names.update(config["SecurityPolicy"] for config in row["DomainNameConfigurations"])
+    for name, observed in sorted(policies.items()):
+        yield dos.stamp("apigateway-domain", name, region,
+                        units=[dos.unit("custom domain", "TLS", tls_policy=policy) for policy in sorted(observed) or [None]])
+
+
+def action_type(action):
+    kind = action["Type"]
+    if kind in ("authenticate-cognito", "authenticate-oidc"):
+        field = {"authenticate-cognito": "AuthenticateCognitoConfig", "authenticate-oidc": "AuthenticateOidcConfig"}[kind]
+        if action.get(field, {}).get("OnUnauthenticatedRequest") == "allow":
+            return f"{kind}-allow"
+    return kind
+
+
+def load_balancer_points(aws, region, partition, account, shield):
+    for row in dos.load_balancers(aws, region):
+        arn, name = row["LoadBalancerArn"], row["LoadBalancerName"]
+        kind = {"application": "alb", "network": "nlb", "gateway": "gwlb"}[row["Type"]]
+        [description] = aws.list("elbv2", "describe-tags", "TagDescriptions", "--resource-arns", arn, region=region)
+        if description["ResourceArn"] != arn:
+            raise CollectionError("load-balancer tag response names a different resource")
+        tags = {tag["Key"]: tag["Value"] for tag in description["Tags"]}
+        waf = dos.regional_waf(aws, region, arn) if kind == "alb" else {}
+        units = [dos.unit(f"{listener['Protocol']}:{listener['Port']}", listener["Protocol"],
+                          tls_policy=listener.get("SslPolicy"), **waf,
+                          rules=[{"name": rule["name"], "actions": [action_type(action) for action in rule["actions"]]}
+                                 for rule in rules])
+                 for listener, rules in dos.listeners(aws, region, arn)]
+        yield dos.stamp(kind, name, region, tags=tags, units=units, shield_protected=arn in shield)
+    for row in aws.list("elb", "describe-load-balancers", "LoadBalancerDescriptions", region=region):
+        if row["Scheme"] == "internet-facing":
+            name = row["LoadBalancerName"]
+            arn = f"arn:{partition}:elasticloadbalancing:{region}:{account}:loadbalancer/{name}"
+            yield dos.stamp("elb", name, region, shield_protected=arn in shield)
+
+
+def cloudfront_points(aws, shield):
+    region, markers, args = dos.GLOBAL_REGION, set(), ()
+    while True:
+        listing = aws.call("cloudfront", "list-distributions", "--region", region, "--no-paginate",
+                           *args, region=region)["DistributionList"]
+        for row in listing["Items"] if listing["Quantity"] else ():
+            if not row["Enabled"]:
+                continue
+            acl = row["WebACLId"]
+            rules = []
+            if acl.startswith("arn:"):
+                _, _, name, identifier = acl.split("/")
+                response = aws.call("wafv2", "get-web-acl", "--region", region, "--scope", "CLOUDFRONT",
+                                    "--name", name, "--id", identifier, region=region)
+                rules = dos.rate_rules(response["WebACL"])
+            certificate = row.get("ViewerCertificate", {}).get("MinimumProtocolVersion")
+            behaviors = [("default cache", row["DefaultCacheBehavior"])]
+            behaviors.extend((item["PathPattern"], item) for item in row["CacheBehaviors"].get("Items", []))
+            units = [dos.unit(name, item["ViewerProtocolPolicy"], tls_policy=certificate, waf=bool(acl), rate_rules=rules)
+                     for name, item in behaviors]
+            yield dos.stamp("cloudfront", row["Id"], "global", units=units, shield_protected=row["ARN"] in shield)
+        if not listing["IsTruncated"]:
+            return
+        marker = listing["NextMarker"]
+        if not marker or marker in markers:
+            raise CollectionError("invalid CloudFront continuation marker")
+        markers.add(marker)
+        args = ("--marker", marker)
+
+
+def collect(target, aws=None, gh=None, config=None):
+    config = environment.load() if config is None else config
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    gh = Gh() if gh is None else gh
+    home = config["regions"][0]
+    caller = aws.call("sts", "get-caller-identity", "--region", home, region=home)
+    partition, account = caller["Arn"].split(":")[1], caller["Account"]
+    regions = sorted(row["RegionName"] for row in aws.list("ec2", "describe-regions", "Regions", region=home))
+    if not set(config["regions"]) <= set(regions):
+        raise CollectionError("an expected region is absent from the enabled-region inventory")
+    state, shield = dos.shield(aws)
+    register = read_register(gh, config["records"], "entry-points", environment=config["name"], account=target)
+
+    def regional(region):
+        return [*dos.rest_points(aws, region, partition), *dos.http_points(aws, region), *domains(aws, region),
+                *load_balancer_points(aws, region, partition, account, shield)]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        points = [point for region in pool.map(regional, regions) for point in region]
+    points.extend(cloudfront_points(aws, shield))
+    expected = [{"id": row["id"], "region": row["region"], "type": row["match"]["type"],
+                 "name": row["match"].get("name", ""), "match_tags": row["match"].get("tags", {}),
+                 "authentication": row["authentication"], "rate_limit": row["rate-limit"], "waf": row["waf"],
+                 "tls_policy": row["tls-policy"], "default_endpoint": row["default-endpoint"],
+                 "transport": row.get("transport", "terminate")}
+                for row in register["entries"]]
+    return envelope(target, entry_points=points, shield_subscription=state,
+                    expected={"entry_points": expected, "provenance": register["provenance"]})
+
+
+if __name__ == "__main__":
+    run(collect)

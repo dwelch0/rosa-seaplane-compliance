@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Collect active Security Hub foundational best-practice failures for one account."""
+
+import os
+import sys
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import security_hub
+from collectors.runtime import CollectionError, envelope, run
+
+
+def observations(aws, region):
+    security_hub.require_hub(aws, region)
+    rows = security_hub.active_findings(aws, region, "Security Hub", ComplianceStatus=["FAILED"])
+    failures, severities, outside = [], Counter(), 0
+    for row in rows:
+        control = row["Compliance"]
+        if not any(item["StandardsId"] == security_hub.FSBP for item in control.get("AssociatedStandards", [])):
+            outside += 1
+            continue
+        severity = row["Severity"]["Label"]
+        severities[severity] += 1
+        if not row["Resources"]:
+            raise CollectionError(f"Security Hub failure has no resource in {region}")
+        failures.extend({"control": control["SecurityControlId"], "title": row["Title"],
+                         "resource": resource["Id"], "severity": severity} for resource in row["Resources"])
+    return {"region": region, "findings": failures, "severity_counts": dict(severities), "outside_standard": outside}
+
+
+def collect(target):
+    config = security_hub.environment.load()
+    expected = security_hub.read_exceptions(config, target)
+    expected["fail_severities"] = config["thresholds"]["best-practices-fail-severities"]
+    aws = security_hub.Aws(os.environ["AWS_PROFILE"])
+    return envelope(target, regions=[observations(aws, region) for region in config["regions"]], expected=expected)
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

@@ -1,0 +1,16 @@
+id: KSI-SVC-VCM
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review gateway access-log configuration and observed caller identity, and verify that
+  configured telemetry writers are restricted to reviewed roles and write paths.
+automation: >-
+  Each daily run reads API Gateway stage configurations and access logs, and checks deployed
+  telemetry routes and caller policies against scoped identity records.
+validation: >-
+  Tests exercise missing caller fields, unsafe writer routes and caller-controlled tenant mappings.
+  Integration verification evaluates the declared gateway stages and telemetry policies.
+gaps:
+- Backend tenant enforcement, alternate routes created inside the application and independent
+  attribution of audit records need separate evidence.
+- Traffic and authentication checks beyond the declared routes require separate coverage.

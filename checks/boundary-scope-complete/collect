@@ -1,31 +1,52 @@
 #!/usr/bin/env python3
+"""Compare discovered regions, deployable units and snapshot accounts with declared scope."""
+import json
 import os
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from collectors.aws.boundary import inventory
+from collectors.aws.boundary import deployable_units, region_status
 from collectors.aws.client import Aws
-from collectors.runtime import run
-from lib.day_window import fmt
+from collectors.runtime import CollectionError, envelope, run
 from tool import aws_access, environment
 
 
-def collect(target):
-    collected_at = fmt(datetime.now(timezone.utc))
-    config = environment.load()
-    account = next(account for account in config["accounts"] if account["name"] == target)
-    try:
-        account_id = aws_access.resolve_accounts(config, aws_access.snapshot_file(config))[target]
-    except (aws_access.AccessError, OSError, ValueError, TypeError, KeyError):
-        account_id = None
+def snapshot_accounts(config):
+    path = aws_access.snapshot_file(config)
+    snapshot = json.loads(path.read_text())
+    names = set()
+    for region in config["regions"]:
+        resolved = aws_access.resolve_accounts({**config, "regions": [region]}, path)
+        aliases = {account_id: name for name, account_id in resolved.items() if account_id is not None}
+        names.update(aliases.get(account_id, name) for name, account_id in snapshot[region]["all_account_ids"].items())
+    return sorted(names)
+
+
+def placements(entries, account):
+    return [{"name": entry["name"], "region": entry["region"]} for entry in entries if entry["account"] == account]
+
+
+def collect(target, aws=None, config=None):
+    config = environment.load() if config is None else config
+    if not config["regions"]:
+        raise CollectionError("no AWS region is configured for boundary discovery")
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+
+    inventory_account = config["boundary"]["inventory-account"]
+    account_names = snapshot_accounts(config) if target == inventory_account else []
+    statuses = region_status(aws, config["regions"][0])
+    enabled = [row["name"] for row in statuses if row["opt_in"] != "not-opted-in"]
+    if not enabled:
+        raise CollectionError("region discovery returned no enabled AWS region")
     deployment = config["deployment"] or {}
-    expected_pipelines = [pipeline["name"] for pipeline in deployment.get("pipelines", [])
-                          if pipeline["account"] == target]
-    evidence = inventory(Aws(os.environ["AWS_PROFILE"]), account, account_id, config["regions"], expected_pipelines)
-    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": collected_at, **evidence}
+    expected = {"regions": config["regions"],
+                "clusters": placements(config["clusters"], target),
+                "pipelines": placements(deployment.get("pipelines", []), target),
+                "accounts": [account["name"] for account in config["accounts"]]}
+    return envelope(target, expected=expected, regions=deployable_units(aws, enabled), accounts=account_names,
+                    opted_in_regions=[row["name"] for row in statuses if row["opt_in"] == "opted-in"])
 
 
 if __name__ == "__main__":

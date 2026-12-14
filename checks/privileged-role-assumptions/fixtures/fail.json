@@ -1,41 +1,21 @@
 {
   "check": "privileged-role-assumptions",
   "target": "example",
-  "collected_at": "2026-03-02T03:00:00Z",
-  "covers_date": "2026-03-01",
-  "window": {"start": "2026-03-01T00:00:00Z", "end": "2026-03-02T00:00:00Z"},
-  "scope_verified": true,
-  "baseline": {
-    "repository": "example/access-records",
-    "path": "compliance/registers/iam-activity.yaml",
-    "branch": "main",
-    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  },
-  "paths": [],
-  "roles": [
-    {
-      "id": "AROAEXAMPTARGET",
-      "name": "example-role",
-      "last_used_at": "2026-03-01T12:15:00Z",
-      "classified": true,
-      "problems": []
-    }
-  ],
+  "collected_at": "2026-10-02T04:05:06Z",
+  "covers_date": "2026-10-01",
+  "regions": ["eu-west-1"],
+  "roles": {"reviewed": {"arn":"example-role", "policy_ids":["policy"]}},
+  "policies": {"policy": [{"effect":"Allow", "actions":["*"], "action_count":1, "not_action":false, "resources":["*"], "not_resource":false, "conditional":false}]},
+
   "assumptions": [
     {
-      "id": "example-event",
-      "role_id": "AROAEXAMPTARGET",
-      "actor_id": "role:AROAEXAMPLEACTOR",
-      "region": "us-east-1",
-      "issued_at": "2026-03-01T12:00:00Z",
-      "expires_at": "2026-03-01T14:00:00Z",
-      "duration_seconds": 7200,
-      "duration_evidence": "expiration",
-      "role_verified": true,
-      "problems": []
+      "role":"reviewed", "caller":"identity/team/automation", "caller_type":"AssumedRole",
+      "source_identity":null, "duration_seconds":7200, "time":"2026-10-01T04:05:06Z",
+      "region":"eu-west-1", "event_id":"event-1"
     }
   ],
-  "scans": [{"region": "us-east-1", "problems": []}],
-  "problems": []
+  "expected":{
+    "approved":[], "threshold_seconds":3600, "provenance":{"local":true, "file":"privileged-access.yaml"}
+  },
+  "incomplete":[]
 }

@@ -1,0 +1,17 @@
+id: KSI-MLA-OSM
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review AWS audit trail settings, telemetry write restrictions, and how threat findings and
+  alarms are configured to reach receivers.
+automation: >-
+  Each daily run reads Security Hub, deployed gateway routes and policy, EventBridge rules and
+  targets, CloudWatch alarm state, and subscription confirmation for relevant SNS topics.
+validation: >-
+  Tests exercise audit settings, route and tenant policy, target presence, missing subscriptions and
+  stale alarms. Integration verification checks the declared routes and notification configuration
+  for each account.
+gaps:
+- Archive retention, archive access and delivered trail digests need separate evidence.
+- Alert delivery, acknowledgement and triage need end-to-end evidence.
+- Routing is proven against representative findings, not delivered ones. Cross-account forwarding needs end-to-end validation.

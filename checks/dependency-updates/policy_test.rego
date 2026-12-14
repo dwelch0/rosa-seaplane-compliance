@@ -2,40 +2,60 @@ package checks.dependency_updates
 
 import rego.v1
 
-sample := {
+base := {
 	"check": "dependency-updates",
-	"applicable": true,
-	"source": {"complete": true},
-	"manifests": [{"path": "requirements.txt"}],
-	"configured_updaters": [{"updater": "one"}],
-	"activity": {"complete": true, "proposed": [{"number": 7}], "merged": []},
-	"queue": {"complete": true, "open": []},
-	"review_weekdays": 2,
-	"problems": [],
+	"branch": "main",
+	"revision": "example-revision",
+	"manifests": [{"ecosystem": "gomod", "path": "go.mod"}],
+	"configured_updaters": [{"name": "dependabot", "ecosystems": ["gomod"]}],
+	"open_updates": [{"number": 1, "author": "example-bot", "created_at": "2026-02-02T09:00:00Z", "open_weekdays": 2}],
+	"expected": {"updater_bots": ["example-bot"], "max_weekdays": 2},
 }
 
-test_recent_proposal_satisfies_cadence if {
-	result := deny with input as sample
-	count(result) == 0
+rules(evidence) := result if {
+	denials := deny with input as evidence
+	result := {id |
+		some denial in denials
+		id := regex.find_all_string_submatch_n(`\[rule: ([^\]]+)\]$`, denial, 1)[0][1]
+	}
 }
 
-test_confirmed_old_queue_is_a_violation if {
-	queue := {"complete": true, "open": [{"number": 5, "open_weekdays": 2}]}
-	result := deny with input as object.union(sample, {"queue": queue})
-	some denial in result
-	endswith(denial, "[rule: dependency-updates.overdue]")
+test_manifests_require_updater_configuration if {
+	rules(base) == set()
+	unconfigured := object.union(base, {"configured_updaters": []})
+	rules(unconfigured) == {"dependency-updates.unmonitored"}
+	rules(object.union(unconfigured, {"manifests": []})) == set()
 }
 
-test_unread_activity_does_not_infer_stale_window if {
-	activity := {"complete": false, "proposed": [], "merged": []}
-	result := deny with input as object.union(sample, {"activity": activity})
-	count(result) == 1
-	some denial in result
-	endswith(denial, "[rule: dependency-updates.evidence-unverified]")
+test_only_recognized_updates_older_than_limit_are_overdue if {
+	rules(base) == set()
+	old := [object.union(base.open_updates[0], {"open_weekdays": 3})]
+	rules(object.union(base, {"open_updates": old})) == {"dependency-updates.overdue"}
+	other := [object.union(old[0], {"author": "example-human"})]
+	rules(object.union(base, {"open_updates": other})) == set()
 }
 
-test_no_manifests_has_no_activity_requirement if {
-	activity := {"complete": true, "proposed": [], "merged": []}
-	result := deny with input as object.union(sample, {"activity": activity, "manifests": []})
-	count(result) == 0
+test_configured_updater_can_leave_an_ecosystem_uncovered if {
+	manifest := {"ecosystem": "pip", "path": "requirements.txt"}
+	updater := {"name": "renovate", "ecosystems": ["gomod"]}
+	evidence := object.union(base, {"manifests": [manifest], "configured_updaters": [updater]})
+	denials := deny with input as evidence
+	some msg in denials
+	contains(msg, "pip")
+	contains(msg, "requirements.txt")
+	covered := object.union(updater, {"ecosystems": ["gomod", "pip"]})
+	rules(object.union(evidence, {"configured_updaters": [covered]})) == set()
+}
+
+test_overdue_updates_are_counted_once_with_the_oldest_pull_request if {
+	updates := [
+		{"number": 2, "author": "example-bot", "open_weekdays": 3, "created_at": "2026-02-02T09:00:00Z"},
+		{"number": 7, "author": "example-bot", "open_weekdays": 3, "created_at": "2026-02-02T08:00:00Z"},
+		{"number": 1, "author": "example-bot", "open_weekdays": 2, "created_at": "2026-02-03T08:00:00Z"},
+	]
+	denials := deny with input as object.union(base, {"open_updates": updates})
+	count(denials) == 1
+	some msg in denials
+	contains(msg, "2 dependency updates")
+	contains(msg, "oldest is PR #7")
 }

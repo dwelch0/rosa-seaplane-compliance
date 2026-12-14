@@ -1,34 +1,34 @@
 id: rate-limit-enforcement
-title: Regional API rate-limit enforcement
+title: Rate-limit rule health and enablement
 kind: event
-targets: accounts
-account: regional
+targets: gateways
+gateway-scope: rate-limit
+account-from: rate-limit
 frequency: daily
 requirements:
 - id: KSI-CNA-RVP
-  why: Reviews rate-limit alert health, pod coverage and fail-open behavior on incoming platform API traffic.
-description: Reads regional Thanos alerting rules and checks the completed UTC day for observed fail-open
-  alerts, sustained fail-open outcomes, and missing rate-limit telemetry for running API pods.
+  why: Reviews fail-open alerts and rate-limit enablement across observed running API pods.
+description: Checks current rate-limit alert rules and the completed UTC day for fail-open
+  alerts and limiter enablement on running pods.
 limits:
-- Targets the platform API in the regional cluster and records its REST gateway request and 4xx counts as context.
-- Pod and request metrics are corroborating evidence from the monitoring system. The check cannot independently attribute telemetry to its writers.
-- A day needs at least one request observed by the rate limiter, or full per-pod decision coverage with zero requests at both the gateway and the limiter.
-- Checks current rule health and samples the deployed five-minute fail-open threshold at one-minute intervals over the day. Missing ratio samples leave the daily evaluation incomplete. Shorter episodes and active request probes require separate evidence.
-- The fixed per-pod decision series verify idle minutes when every running API pod reports limiter configuration and all six outcomes. Identity and exemption bypasses require authorization evidence.
+- The environment declares the metrics account and service scope. Rule health is current at collection time.
+- The check reviews the lowest reported enablement value for each pod observed Running during the UTC day. A missing pod series leaves the assessment incomplete. Within-day scrape gaps require separate evidence.
+- A day with no firing samples is quiet only when each minute has evidence of a recent ruler evaluation and the overlapping failure windows report zero failures. Freshness uses the selected group's current interval. Incomplete ruler history leaves alert coverage incomplete even when recorded firing already establishes a violation.
+- Prometheus telemetry corroborates other evidence. Monitoring does not independently attribute metrics to their writers or actively probe the endpoint.
 rules:
-  rate-limit.disabled:
-    kind: violation
-    title: A platform API pod reported a disabled limiter
-    fix: Enable rate limiting for the affected deployment and verify the applied pod configuration.
   rate-limit.rule-unhealthy:
     kind: violation
-    title: A required rate-limit alert rule is missing or unhealthy
-    fix: Reconcile the deployed Thanos rate-limit alert group and repair rule evaluation.
-  rate-limit.fail-open:
+    title: A declared rule is absent or unhealthy
+    fix: Restore the named rule and verify that it evaluates successfully.
+  rate-limit.fail-open-fired:
     kind: violation
-    title: The platform API sustained fail-open behavior
-    fix: Investigate rate-limiter dependencies and confirm normal enforcement resumes.
-  rate-limit.evidence-unverified:
+    title: The fail-open alert fired during the UTC day
+    fix: Investigate rate-limiter dependencies and confirm recovery.
+  rate-limit.disabled:
+    kind: violation
+    title: A running pod reported a disabled limiter
+    fix: Enable rate limiting for the affected deployment and verify applied pod settings.
+  rate-limit.no-telemetry:
     kind: incomplete
-    title: Rate-limit activity or coverage could not be verified
-    fix: Verify Thanos rule and query access, API pod telemetry, and gateway traffic in the UTC window.
+    title: Alert or pod coverage is incomplete
+    fix: Verify alert history, running-pod inventory and the per-pod enablement gauge.

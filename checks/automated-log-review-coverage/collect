@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Read configured finding routes, notification receivers and alarm states."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import alert_inventory
+from collectors.aws.client import Aws
+from collectors.runtime import envelope, run
+from tool import environment
+
+
+def region_observation(aws, account, region, minimum):
+    routes, other = alert_inventory.event_routes(aws, account, region, minimum)
+    return {"region": region, "routes": routes, "other_rules": other,
+            "alarms": list(alert_inventory.alarms(aws, region))}
+
+
+def collect(target):
+    config = environment.load()
+    aws = Aws(os.environ["AWS_PROFILE"])
+    account = aws.call("sts", "get-caller-identity")["Account"]
+    minimum = config["thresholds"]["finding-route-min-severity"]
+    observations = [region_observation(aws, account, region, minimum) for region in config["regions"]]
+    relevant_targets = {arn for item in observations for row in item["routes"] if row["enabled"] for arn in row["targets"]}
+    relevant_targets.update(arn for item in observations for alarm in item["alarms"] for arn in alarm["alarm_actions"])
+    topics = [alert_inventory.topic_receivers(aws, arn) for arn in sorted(relevant_targets)
+              if alert_inventory.sns_arn(arn)]
+    return envelope(target, regions=observations, topics=topics, expected={
+        "finding_sources": sorted(alert_inventory.TYPES),
+        "finding_min_severity": minimum,
+        "insufficient_data_hours": config["thresholds"]["alarm-insufficient-data-hours"],
+    })
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

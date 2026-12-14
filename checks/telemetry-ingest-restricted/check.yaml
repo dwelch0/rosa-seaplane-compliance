@@ -1,36 +1,35 @@
 id: telemetry-ingest-restricted
-title: Telemetry write access and tenant binding
+title: Telemetry write-route restrictions
 kind: state
-targets: accounts
-account: regional
+targets: gateways
+gateway-scope: telemetry
 frequency: daily
 requirements:
 - id: KSI-MLA-OSM
-  why: Verifies the configured identity and tenant boundary for senders of operational evidence.
+  why: Reviews gateway controls that restrict which principals can submit telemetry.
 - id: KSI-SVC-VCM
-  why: Checks deployed telemetry ingestion against reviewed writer assignments.
-description: Reads deployed metrics and log write routes to verify request authentication, a writer
-  allowlist and a tenant boundary enforced by the authenticated writer's identity.
+  why: Checks write-route authentication, caller restrictions, and how the gateway sets the tenant header.
+description: Reviews deployed telemetry routes and their caller policy against approved writer
+  roles. Detects caller-controlled tenant headers and alternate routes to the write backend.
 limits:
-- Covers both telemetry write routes in the configured regions of the regional account.
-- Uses the served stage export. Additional canary deployments and external authorizers require
-  separate evidence when their configuration cannot be established from the export.
-- Accepts fixed tenant routing on a non-proxy integration when every admitted writer is approved
-  for that tenant. Client-selected tenant forwarding violates the binding rule.
+- The environment declares the stages and expected write routes, which use POST. A missing declared route fails collection. Accounts without a declared telemetry gateway are outside the check's scope.
+- A writer restriction requires an explicit deny outside the reviewed role list and one unambiguous register assignment. The review recognizes unconditional denies and exact principal-identity exclusions. It only uses resource glob matches contained within ARN and path segments. Other policy shapes require separate verification.
+- Tenant provenance covers direct client request mappings and HTTP proxy header forwarding. Template-generated headers and backend tenant enforcement require separate evidence.
+- Alternate-route review checks declared write paths, fixed write integration paths and variable integration paths. Backend rewrites require separate evidence.
 rules:
-  telemetry.authentication-unrequired:
+  telemetry.write-unauthenticated:
     kind: violation
-    title: A telemetry write route permits an unauthenticated caller
-    fix: Require authenticated workload identity on the deployed write route.
-  telemetry.writer-scope-broad:
+    title: A write route permits requests without AWS identity
+    fix: Require AWS identity for each authorization alternative on the write route.
+  telemetry.writer-not-bound:
     kind: violation
-    title: A telemetry write route grants access beyond approved writer roles
-    fix: Restrict the deployed resource policy to the approved writer identities.
-  telemetry.tenant-unbound:
+    title: A write route is not restricted to reviewed writers
+    fix: Deny calls from principals outside the reviewed writer role list.
+  telemetry.tenant-from-client:
     kind: violation
-    title: A telemetry write route can forward without an approved identity-to-tenant binding
-    fix: Assign the tenant from the authenticated writer and replace any client-supplied tenant header.
-  telemetry.evidence-unverified:
-    kind: incomplete
-    title: Telemetry write-route protection could not be verified
-    fix: Verify the deployed stage policy, the configured tenant mapping and approved writer records.
+    title: A client can supply the upstream tenant header
+    fix: Bind the tenant header to trusted gateway configuration or verified caller identity.
+  telemetry.unlisted-route-to-backend:
+    kind: violation
+    title: An unlisted route reaches a configured telemetry write backend
+    fix: Remove the alternate route or route traffic through the reviewed write path.

@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Read one cluster's authentication, access policies and provider insights."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import fmt, parse_time
+from tool import environment
+
+
+def access_policies(aws, target, region):
+    entries = aws.list("eks", "list-access-entries", "accessEntries", "--cluster-name", target, region=region)
+    for principal in entries:
+        policies = aws.list("eks", "list-associated-access-policies", "associatedAccessPolicies",
+                            "--cluster-name", target, "--principal-arn", principal, region=region)
+        for policy in policies:
+            scope = policy["accessScope"]
+            yield {"principal": principal, "policy_arn": policy["policyArn"],
+                   "scope": {"type": scope["type"], "namespaces": scope.get("namespaces", [])}}
+
+
+def insights(aws, target, region):
+    rows = aws.list("eks", "list-insights", "insights", "--cluster-name", target, region=region)
+    for row in rows:
+        key = row["id"]
+        insight = aws.call("eks", "describe-insight", "--cluster-name", target, "--id", key,
+                           "--region", region, region=region)["insight"]
+        if insight["id"] != key:
+            raise CollectionError("insight response does not match the listed insight")
+        status = insight["insightStatus"]["status"]
+        refreshed = insight.get("lastRefreshTime")
+        transitioned = insight.get("lastTransitionTime")
+        if status != "UNKNOWN" and (refreshed is None or transitioned is None):
+            raise CollectionError(f"assessed insight {key} lacks refresh or transition time")
+        refreshed = parse_time(refreshed) if refreshed is not None else None
+        transitioned = parse_time(transitioned) if transitioned is not None else None
+        if transitioned is not None and refreshed is not None and transitioned > refreshed:
+            raise CollectionError(f"insight {key} transitioned after its reported refresh")
+        yield {"id": key, "name": insight["name"], "category": insight["category"], "status": status,
+               "refreshed_at": fmt(refreshed) if refreshed is not None else None,
+               "transitioned_at": fmt(transitioned) if transitioned is not None else None}
+
+
+def collect(target):
+    config = environment.load()
+    account, region = os.environ["RSC_ACCOUNT"], os.environ["RSC_REGION"]
+    aws = Aws(os.environ["AWS_PROFILE"])
+    cluster = aws.call("eks", "describe-cluster", "--name", target, "--region", region, region=region)["cluster"]
+    if cluster["name"] != target:
+        raise CollectionError("cluster response does not match the declared target")
+    mode = cluster["accessConfig"]["authenticationMode"]
+    # ConfigMap-only clusters do not expose access entries through the EKS API.
+    policies = [] if mode == "CONFIG_MAP" else list(access_policies(aws, target, region))
+    observations = list(insights(aws, target, region))
+    register = read_register(Gh(), config["records"], "privileged-access", environment=config["name"],
+                             account=account, region=region)
+    expected = {
+        "cluster_admins": [entry["principal"] for entry in register["entries"]
+                           if entry["kind"] == "cluster-admin" and entry["cluster"] == target],
+        "warning_days": config["thresholds"]["insight-warning-days"],
+        "refresh_hours": config["thresholds"]["insight-max-age-hours"],
+        "provenance": register["provenance"],
+    }
+    return envelope(target, cluster={"name": target, "account": account, "region": region},
+                    authentication_mode=mode, access_policies=policies, insights=observations, expected=expected)
+
+
+if __name__ == "__main__":
+    run(collect)

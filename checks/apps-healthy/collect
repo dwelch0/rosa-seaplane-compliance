@@ -1,20 +1,98 @@
 #!/usr/bin/env python3
+"""Read one day of application health and sync metrics for a declared cluster."""
+import json
 import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tool import environment
-import argocd_health
-from collectors.runtime import run
+from collectors.aws.client import Aws
+from collectors.aws.gateway import read_credentials
+from collectors.prometheus import Metrics
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for, parse_time
+from tool import aws_access, environment
+
+APP_GROUP = "group by (name, project)"
+WINDOW_MINUTES = 24 * 60
 
 
-def collect(target):
-    health = environment.health()
-    return argocd_health.read_cluster(os.environ["RSC_CHECK"], target, os.environ["AWS_PROFILE"],
-                                      environment.load()["regions"][0], health["lookback_minutes"],
-                                      health["freshness_seconds"], health["step_seconds"])
+def connect(config, aws, factory):
+    account = config["metrics"]["account"]
+    gateways = [gateway for gateway in config["gateways"]
+                if gateway["account"] == account and gateway.get("telemetry-write-routes")]
+    if len(gateways) != 1:
+        raise CollectionError("expected one declared telemetry gateway in the metrics account")
+    gateway = gateways[0]
+    region = gateway["region"]
+    ids = [row["id"] for row in aws.list("apigateway", "get-rest-apis", "items", region=region)
+           if row["name"] == gateway["name"]]
+    if len(ids) != 1:
+        raise CollectionError("expected one REST API matching the declared telemetry gateway")
+    base = f"https://{ids[0]}.execute-api.{region}.amazonaws.com/{gateway['stage']}"
+    return factory(base, read_credentials(aws), region, timeout=float(os.getenv("RSC_METRICS_TIMEOUT", "30")))
+
+
+def app_key(row):
+    labels = row["metric"]
+    return labels["name"], labels.get("project", "")
+
+
+def counts(result):
+    observed = {}
+    for row in result:
+        key = app_key(row)
+        if key in observed:
+            raise CollectionError("query returned multiple counts for an application")
+        observed[key] = int(row["value"][1])
+    return observed
+
+
+def application_samples(metrics, target, at):
+    selector = f"cluster={json.dumps(target)}"
+
+    def app_info(filters=""):
+        return "argocd_app_info{" + selector + filters + "}"
+
+    healthy = app_info(',health_status="Healthy",sync_status="Synced"')
+    bad_health = app_info(',health_status!="Healthy"')
+    bad_sync = app_info(',sync_status!="Synced"')
+    unhealthy = f"{bad_health} or {bad_sync}"
+    seen = counts(metrics.instant(f"count_over_time(({APP_GROUP} ({app_info()}))[1d:1m])", at))
+    good = counts(metrics.instant(f"count_over_time(({APP_GROUP} ({healthy}) unless "
+                                  f"{APP_GROUP} ({unhealthy}))[1d:1m])", at))
+
+    autosync = {}
+    for row in metrics.instant(f"group by (name, project, autosync_enabled) ({app_info()})", at):
+        label = row["metric"].get("autosync_enabled")
+        if label is not None:
+            enabled = {"true": True, "false": False}[label.casefold()]
+            autosync.setdefault(app_key(row), set()).add(enabled)
+    if (good.keys() | autosync.keys()) - seen.keys():
+        raise CollectionError("health or sync observations have no matching application samples")
+    return [{"name": name, "project": project, "samples": total, "good_samples": good.get((name, project), 0),
+             "autosync": sorted(autosync.get((name, project), set()))}
+            for (name, project), total in sorted(seen.items())]
+
+
+def collect(target, aws=None, factory=Metrics, config=None):
+    config = environment.load() if config is None else config
+    metrics = config["metrics"]
+    if not metrics or target not in metrics["clusters"]:
+        raise CollectionError(f"cluster {target} is absent from metrics configuration")
+    if os.environ["RSC_ACCOUNT"] != metrics["account"]:
+        raise CollectionError("target account does not match the declared metrics account")
+    profile = os.environ["AWS_PROFILE"]
+    if profile != aws_access.readonly_profile(metrics["account"]):
+        raise CollectionError("the metrics collector requires the declared account's read-only profile")
+
+    window = day_for(os.environ["RSC_DATE"])
+    at = parse_time(window["end"]).timestamp() - 1
+    client = connect(config, Aws(profile) if aws is None else aws, factory)
+    return envelope(target, applications=application_samples(client, target, at),
+                    expected={"minutes": WINDOW_MINUTES, "minimum_samples": WINDOW_MINUTES * 9 // 10,
+                              "unhealthy_minutes": config["thresholds"]["app-unhealthy-minutes"]})
 
 
 if __name__ == "__main__":

@@ -1,120 +1,45 @@
-# apps-healthy. Input: one target collected by checks/apps-healthy/collect.
 package checks.apps_healthy
 
 import rego.v1
 
-app(name) := {
-	"name": name,
-	"project": "default",
-	"sync_state": "synced",
-	"health_state": "healthy",
-	"observed_fraction": 1,
-	"partially_observed": false,
-	"unhealthy_for_window": false,
-	"stuck_progressing_for_window": false,
+app := {"name": "example", "project": "", "samples": 1440, "good_samples": 1410, "autosync": [true]}
+base := {"check": "apps-healthy", "target": "example-cluster", "applications": [app],
+         "expected": {"minutes": 1440, "minimum_samples": 1296, "unhealthy_minutes": 30}}
+
+rules(applications) := result if {
+	denials := deny with input as object.union(base, {"applications": applications})
+	result := {id |
+		some denial in denials
+		id := regex.find_all_string_submatch_n(`\[rule: ([^\]]+)\]$`, denial, 1)[0][1]
+	}
 }
 
-good := {
-	"check": "apps-healthy",
-	"generated_at": "2026-11-25T10:00:00Z",
-	"target": "example-cluster",
-	"target_type": "deployment-cluster",
-	"collection": {
-		"complete": true,
-		"source": "deployment-metrics",
-		"window_minutes": 30,
-		"problems": [],
-	},
-	"applications": [app("a"), app("b")],
+test_one_good_minute_does_not_hide_unhealthy_minutes if {
+	rules([app]) == set()
+	at_limit := object.union(app, {"samples": 1296, "good_samples": 1266})
+	one_good := object.union(app, {"good_samples": 1})
+	one_of_31 := object.union(one_good, {"samples": 31})
+	rules([at_limit]) == set()
+	rules([one_good]) == {"apps.unhealthy"}
+	rules([one_of_31]) == {"apps.coverage"}
 }
 
-with_apps(apps) := object.union(good, {"applications": apps})
-
-incomplete(problems) := object.union(good, {"collection": object.union(good.collection, {"complete": false, "problems": problems})})
-
-test_healthy_cluster_passes if {
-	count(deny) == 0 with input as good
+test_insufficient_samples_report_coverage_and_keep_known_unhealthy_minutes if {
+	partially_seen := object.union(app, {"samples": 1000, "good_samples": 960})
+	coverage_boundary := object.union(app, {"samples": 1296, "good_samples": 1296})
+	rules([partially_seen]) == {"apps.coverage", "apps.unhealthy"}
+	rules([coverage_boundary]) == set()
 }
 
-test_unhealthy_for_the_whole_window_is_denied_and_named if {
-	broken := object.union(app("broken"), {"unhealthy_for_window": true, "health_state": "degraded"})
-	violations := deny with input as with_apps([app("a"), broken])
-	count(violations) == 1
-	some msg in violations
-	contains(msg, "application broken was unhealthy for the whole 30-minute window")
-	contains(msg, "health: degraded")
-	contains(msg, "[rule: health.application-unhealthy]")
-	contains(msg, "example-cluster")
+test_empty_cluster_is_incomplete if {
+	rules([]) == {"apps.coverage"}
+	rules([app]) == set()
 }
 
-test_out_of_sync_for_the_whole_window_is_denied if {
-	drifted := object.union(app("drifted"), {"unhealthy_for_window": true, "sync_state": "out-of-sync"})
-	violations := deny with input as with_apps([drifted])
-	some msg in violations
-	contains(msg, "sync: out-of-sync")
-}
-
-test_never_settling_is_denied_as_stuck if {
-	stuck := object.union(app("slow"), {"stuck_progressing_for_window": true, "health_state": "progressing"})
-	violations := deny with input as with_apps([stuck])
-	count(violations) == 1
-	some msg in violations
-	contains(msg, "application slow kept progressing without ever settling")
-	contains(msg, "[rule: health.application-stuck]")
-}
-
-# The collector already decided "whole window": a state that is not healthy right now but
-# cleared or began inside the window carries no flag and is tolerated.
-test_transient_states_are_tolerated if {
-	rolling := object.union(app("rolling"), {"health_state": "progressing"})
-	recovering := object.union(app("recovering"), {"health_state": "degraded", "sync_state": "out-of-sync"})
-	count(deny) == 0 with input as with_apps([rolling, recovering])
-}
-
-test_a_partially_observed_application_is_not_judged if {
-	new := object.union(app("new"), {"partially_observed": true, "observed_fraction": 0.2, "health_state": "degraded"})
-	count(deny) == 0 with input as with_apps([new])
-}
-
-test_incomplete_collection_is_denied_on_its_own_and_nothing_else_is_concluded if {
-	broken := object.union(app("broken"), {"unhealthy_for_window": true})
-	violations := deny with input as object.union(incomplete(["the newest sample is 900 seconds old"]), {"applications": [broken]})
-	count(violations) == 1
-	some msg in violations
-	contains(msg, "could not be read reliably")
-	contains(msg, "the newest sample is 900 seconds old")
-	contains(msg, "[rule: health.collection-incomplete]")
-}
-
-test_a_cluster_that_reports_no_applications_is_never_healthy if {
-	violations := deny with input as with_apps([])
-	count(violations) == 1
-	some msg in violations
-	contains(msg, "the cluster reported no applications")
-	contains(msg, "[rule: health.collection-incomplete]")
-}
-
-test_incomplete_with_no_reason_still_denies if {
-	violations := deny with input as incomplete([])
-	some msg in violations
-	contains(msg, "no reason recorded")
-}
-
-test_missing_collection_block_is_incomplete_not_a_pass if {
-	violations := deny with input as {"check": "apps-healthy", "target": "example-cluster", "applications": [app("a")]}
-	count(violations) == 1
-}
-
-test_each_flagged_application_gets_its_own_finding if {
-	one := object.union(app("one"), {"unhealthy_for_window": true})
-	two := object.union(app("two"), {"unhealthy_for_window": true})
-	count(deny) == 2 with input as with_apps([one, two])
-}
-
-test_ignores_other_ars_evidence if {
-	count(deny) == 0 with input as {"check": "changes-deployed", "target": "x", "applications": []}
-}
-
-test_ignores_evidence_with_no_ar if {
-	count(deny) == 0 with input as {"applications": []}
+test_only_observed_disabled_auto_sync_fails if {
+	disabled := object.union(app, {"autosync": [false, true]})
+	missing := object.union(app, {"autosync": []})
+	rules([disabled]) == {"apps.autosync-off"}
+	rules([app]) == set()
+	rules([missing]) == set()
 }

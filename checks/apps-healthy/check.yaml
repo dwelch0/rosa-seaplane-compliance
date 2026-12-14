@@ -1,40 +1,32 @@
 id: apps-healthy
-title: Argo CD application health
-kind: state
+title: Application health and synchronization
+kind: event
 targets: clusters
+account-from: metrics
 frequency: daily
 requirements:
-- id: KSI-CMT-VTD
-  why: Checks that deployed workloads settle into their desired state after the pipeline finishes.
-description: Argo CD metrics show whether each application reached a healthy, synchronized state during the
-  lookback window (30 minutes by default). The policy flags persistent degradation or a rollout that never
-  settles.
+- id: KSI-SVC-ACM
+  why: Corroborates whether Argo CD applications detect drift and return to their intended synchronization state.
+- id: KSI-CNA-EIS
+  why: Corroborates intended state enforcement through observed health, sync status and available auto-sync settings.
+description: Counts distinct one-minute observations of application health and synchronization in each cluster over a UTC day.
+  Reports prolonged unhealthy or unsynchronized observations, low coverage and available auto-sync settings that are disabled.
 limits:
-- Coverage includes Argo CD applications in clusters that forward metrics to the regional store. Pod internals
-  and unmanaged workloads are outside scope.
-- Applications observed at fewer than 90% of sampling steps receive no health judgment.
-- Stale or missing metrics, empty cluster results, and gaps in cluster-wide coverage can make the check incomplete.
-- A daily snapshot can miss short outages and changes between observation windows.
+- Metrics arrive through the telemetry gateway and provide corroborating evidence. Direct inspection or an independent source is needed for stronger assurance.
+- A configured cluster with zero application samples leaves coverage incomplete.
+- Without an expected application inventory, the check cannot detect individual applications that disappear from the metrics.
+- Health and synchronization are sampled at one-minute intervals. Short changes between samples and unmanaged workloads require separate evidence.
+- Auto-sync is assessed only when the autosync_enabled label is present in the end-of-window observation.
 rules:
-  health.collection-incomplete:
+  apps.unhealthy:
+    kind: violation
+    title: An application exceeded its unhealthy or unsynchronized time budget
+    fix: Investigate persistent degradation or drift and restore the application's intended state.
+  apps.coverage:
     kind: incomplete
-    title: The state of the deployed applications could not be read reliably
-    fix: 'Read the reason in the message: a failed query, metrics older than the freshness limit, gaps
-      across the lookback window, or a cluster that reports no applications. Restore the metrics (the
-      deployment tool''s scrape, the forwarding to the regional metrics store, or the API gateway''s access
-      policy) and re-run. Until then nothing can be concluded about whether the deployed applications
-      are healthy.'
-  health.application-unhealthy:
+    title: Application sample coverage is insufficient
+    fix: Verify application monitoring and metric delivery for the missing part of the day.
+  apps.autosync-off:
     kind: violation
-    title: An application stayed unhealthy or out of sync for the whole lookback window
-    fix: Open the application in the deployment tool, find why it is degraded, missing, or out of sync
-      with its desired state (for example a failing resource, a manual change, or a sync that is blocked)
-      and fix the cause. It is judged unhealthy only if it was never healthy and in sync at any point
-      of the window, so a rollout that settled is not flagged.
-  health.application-stuck:
-    kind: violation
-    title: An application kept progressing without ever settling
-    fix: An application that is still progressing after the whole window is not finishing its rollout
-      (for example a resource whose readiness never completes). Find the resource the deployment tool
-      is waiting on and fix it, or correct the application's health definition if it never reports healthy
-      by design.
+    title: Auto-sync is disabled
+    fix: Enable automatic synchronization for applications that should self-heal.

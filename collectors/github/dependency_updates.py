@@ -1,135 +1,160 @@
-"""Read dependency inventory and approved updater activity from a pinned repository."""
-import hashlib
-import math
+"""Read dependency manifest presence and the open update queue from GitHub."""
+import json
 import re
+import subprocess
 from datetime import timedelta
 from pathlib import PurePosixPath
 from urllib.parse import urlencode
 
+import json5
 import yaml
+from jsonschema import ValidationError, validate
 
-from collectors.github.commits import GhError
+from collectors.github.commits import SHA_RE
+from collectors.github.github import PAGE_SIZE, content_text
+from collectors.runtime import CollectionError
 from lib.day_window import parse_time, utc_iso
 
-UPDATERS = {
-    "dependabot": "dependabot",
-    "renovate": "renovate",
-    "red-hat-konflux-kflux-prd-rh02": "renovate",
-}
-BOT_CONFIGS = {
-    "dependabot": (".github/dependabot.yml", ".github/dependabot.yaml"),
-    "renovate": ("renovate.json", "renovate.json5", ".renovaterc", ".renovaterc.json",
-                 ".renovaterc.json5", ".github/renovate.json", ".gitlab/renovate.json"),
-}
 MANIFESTS = {
-    "go.mod": "go", "go.sum": "go", "go.work": "go",
-    "pyproject.toml": "python", "uv.lock": "python", "Pipfile": "python", "poetry.lock": "python",
-    "package.json": "javascript", "package-lock.json": "javascript", "pnpm-lock.yaml": "javascript",
-    "yarn.lock": "javascript", "Cargo.toml": "rust", "Cargo.lock": "rust",
-    "Gemfile": "ruby", "Gemfile.lock": "ruby", "pom.xml": "java",
-    "Chart.yaml": "chart", "Chart.lock": "chart", ".terraform.lock.hcl": "terraform",
-    "Terragrunt.hcl": "terraform", "terragrunt.hcl": "terraform",
+    "gomod": r"go\.mod", "npm": r"package\.json", "pip": r"requirements.*\.txt",
+    "docker": r"(?:Dockerfile|Containerfile)(?:\..+)?", "helm": r"Chart\.yaml",
 }
-VENDORED = {"vendor", "node_modules", ".terraform"}
-PAGE_SIZE = 100
-MAX_PAGES = 20
-PAGE_FIELDS = "[.[] | {number, created_at, updated_at, merged_at, state, author: {login: .user.login, type: .user.type}}]"
+RENOVATE_MANAGERS = {"gomod": "gomod", "npm": "npm", "pip": "pip_requirements", "docker": "dockerfile",
+                     "helm": "helmv3", "terraform": "terraform"}
+UPDATER_PATHS = {
+    "dependabot": (".github/dependabot.yml", ".github/dependabot.yaml"),
+    "renovate": ("renovate.json", "renovate.json5", ".github/renovate.json", ".github/renovate.json5",
+                 ".gitlab/renovate.json", ".gitlab/renovate.json5", ".renovaterc", ".renovaterc.json", ".renovaterc.json5"),
+}
+UPDATER_SCHEMAS = {
+    "dependabot": {"type": "object", "required": ["version", "updates"], "properties": {
+        "version": {"const": 2}, "updates": {"type": "array", "items": {
+            "type": "object", "required": ["package-ecosystem"],
+            "properties": {"package-ecosystem": {"type": "string", "pattern": r"\S"}},
+        }},
+    }},
+    "renovate": {"type": "object", "properties": {
+        "enabled": {"type": "boolean"},
+        "enabledManagers": {"type": "array", "items": {"type": "string", "pattern": r"\S"}},
+    }},
+}
+MAX_SEARCH_RESULTS = 1000
 
 
-def ecosystem(path):
-    if VENDORED.intersection(path.parts[:-1]):
-        return None
-    name = path.name
-    if name in MANIFESTS:
-        return MANIFESTS[name]
-    if re.fullmatch(r"requirements(?:[-_.].*)?\.txt", name):
-        return "python"
-    if name.startswith(("Dockerfile", "Containerfile")):
-        return "container"
-    if name.endswith((".tf", ".tf.json")):
-        return "terraform"
-    if (path.parts[:2] == (".github", "workflows") or path.parts[:1] == (".tekton",)) and path.suffix in {".yml", ".yaml"}:
-        return "automation"
-    return None
+def _terraform_providers(text, path):
+    try:
+        result = subprocess.run(["conftest", "parse", "--parser", "hcl2", "-"], input=text,
+                                capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CollectionError(f"could not parse Terraform manifest {path}") from error
+    if result.returncode:
+        raise CollectionError(f"could not parse Terraform manifest {path}")
+    config = json.loads(result.stdout)
+    return bool(config.get("provider")) or any(row.get("required_providers") for row in config.get("terraform", []))
 
 
-def inventory(directory):
-    manifests = []
-    for file in sorted(directory.rglob("*")):
-        if not file.is_file():
+def repository_files(gh, repo, revision):
+    """Read the complete blob inventory for the pinned commit."""
+    base = f"repos/{repo}"
+    commit = gh.api(f"{base}/git/commits/{revision}")
+    sha = commit["tree"]["sha"]
+    if commit["sha"] != revision or not SHA_RE.fullmatch(sha):
+        raise CollectionError("invalid tree for the pinned commit")
+    data = gh.api(f"{base}/git/trees/{sha}?recursive=1")
+    if data["truncated"]:
+        raise CollectionError("the recursive dependency tree was truncated")
+    return {row["path"]: row for row in data["tree"] if row["type"] == "blob"}
+
+
+def manifest_inventory(gh, repo, files):
+    """Return an example manifest for each ecosystem present in the complete tree."""
+    manifests = {}
+    for path in sorted(files):
+        name = PurePosixPath(path).name
+        for ecosystem, pattern in MANIFESTS.items():
+            if re.fullmatch(pattern, name):
+                manifests.setdefault(ecosystem, path)
+    terraform = sorted((path for path in files if path.endswith(".tf")),
+                       key=lambda path: (PurePosixPath(path).name not in {"providers.tf", "versions.tf"}, path))
+    for path in terraform:
+        blob = files[path]["sha"]
+        if not SHA_RE.fullmatch(blob):
+            raise CollectionError("the Terraform blob identifier is invalid")
+        text = content_text(gh, f"repos/{repo}/git/blobs/{blob}")
+        if text is None:
+            raise CollectionError(f"the Terraform manifest {path} could not be read")
+        if _terraform_providers(text, path):
+            manifests["terraform"] = path
+            break
+    return [{"ecosystem": name, "path": manifests[name]} for name in sorted(manifests)]
+
+
+def configured_updaters(gh, repo, revision, files):
+    configured = []
+    for name, paths in UPDATER_PATHS.items():
+        path = next((candidate for candidate in paths if candidate in files), None)
+        if path is None:
             continue
-        if any(parent.name == "charts" and (parent.parent / "Chart.yaml").is_file()
-               for parent in file.parents if parent.is_relative_to(directory)):
-            continue
-        path = PurePosixPath(file.relative_to(directory))
-        family = ecosystem(path)
-        if family:
-            manifests.append({"path": path.as_posix(), "ecosystem": family,
-                              "digest": hashlib.sha256(file.read_bytes()).hexdigest()})
-    return manifests
-
-
-def declared_updaters(directory):
-    configured, problems = [], []
-    for updater, names in BOT_CONFIGS.items():
-        present = [name for name in names if (directory / name).is_file()]
-        if not present:
-            continue
+        text = content_text(gh, f"repos/{repo}/contents/{path}?ref={revision}")
+        if text is None:
+            raise CollectionError(f"updater configuration at {path} could not be read")
+        parser = yaml.safe_load if name == "dependabot" else _renovate_parser(path)
         try:
-            value = yaml.safe_load((directory / present[0]).read_text())
-            if not isinstance(value, dict):
-                raise ValueError("configuration must be a mapping")
-        except (ValueError, UnicodeError, yaml.YAMLError):
-            problems.append(f"could not interpret the dependency updater configuration at {present[0]}")
-            continue
-        if updater == "dependabot" and not value.get("updates"):
-            continue
-        if updater == "renovate" and value.get("enabled") is False:
-            continue
-        configured.append({"updater": updater, "path": present[0]})
-    return configured, problems
+            config = parser(text)
+        except (ValueError, yaml.YAMLError) as error:
+            raise CollectionError(f"could not parse updater configuration {path}") from error
+        try:
+            validate(config, UPDATER_SCHEMAS[name])
+        except ValidationError as error:
+            raise CollectionError(f"updater configuration at {path} violates its schema at {error.json_path}") from None
+        if name == "dependabot":
+            ecosystems = {row["package-ecosystem"] for row in config["updates"]} & RENOVATE_MANAGERS.keys()
+        elif config.get("enabled", True):
+            managers = set(config.get("enabledManagers", RENOVATE_MANAGERS.values()))
+            ecosystems = {ecosystem for ecosystem, manager in RENOVATE_MANAGERS.items() if manager in managers}
+        else:
+            ecosystems = set()
+        if ecosystems:
+            configured.append({"name": name, "ecosystems": sorted(ecosystems)})
+    return configured
+
+
+def _renovate_parser(path):
+    return json5.loads if path.endswith(".json5") or path == ".renovaterc" else json.loads
 
 
 def open_weekdays(created, now):
     """Whole elapsed weekdays measured in UTC, excluding Saturdays and Sundays."""
-    days = max(0, math.floor((now - created) / timedelta(days=1)))
+    days = max(0, (now - created) // timedelta(days=1))
     weeks, remaining = divmod(days, 7)
-    return weeks * 5 + sum((created.weekday() + offset) % 7 < 5
-                           for offset in range(1, remaining + 1))
+    return weeks * 5 + sum((created.weekday() + offset) % 7 < 5 for offset in range(1, remaining + 1))
 
 
-def read_updates(gh, repository, branch, *, open_only=False, start=None):
-    """Read the entire open queue or every PR updated since the activity window began."""
-    updates, problems, seen = [], [], set()
-    scope = "open queue" if open_only else "activity window"
-    query = {"base": branch, "state": "open" if open_only else "all",
-             "sort": "created" if open_only else "updated",
-             "direction": "asc" if open_only else "desc", "per_page": PAGE_SIZE}
-    for page in range(1, MAX_PAGES + 1):
-        query["page"] = page
-        try:
-            rows = gh.api(f"repos/{repository}/pulls?{urlencode(query)}", "--jq", PAGE_FIELDS)
-            if not isinstance(rows, list) or len(rows) > PAGE_SIZE:
-                raise ValueError("expected a pull request page")
-            for row in rows:
-                number = row["number"]
-                if type(number) is not int or number <= 0 or number in seen:
-                    raise ValueError("unexpected pull request number")
-                seen.add(number)
-                author = row["author"]
-                if not isinstance(author, dict) or not author.get("login"):
-                    problems.append(f"pull request {number} has no readable author identity")
-                    continue
-                actor = author["login"].removesuffix("[bot]")
-                if author["type"] == "Bot" and actor in UPDATERS:
-                    created = parse_time(row["created_at"])
-                    merged = parse_time(row["merged_at"]) if row.get("merged_at") else None
-                    updates.append({"number": number, "updater": UPDATERS[actor], "created_at": utc_iso(created),
-                                    "merged_at": utc_iso(merged) if merged else None})
-            if len(rows) < PAGE_SIZE or start and parse_time(rows[-1]["updated_at"]) < start:
-                return updates, problems
-        except (GhError, ValueError, TypeError, KeyError, AttributeError):
-            problems.append(f"could not read a complete dependency-update {scope} at page {page}")
-            return updates, problems
-    problems.append(f"dependency-update {scope} exceeded {MAX_PAGES} pages")
-    return updates, problems
+def open_updates(gh, repo, branch, bots, now):
+    """Search the branch's open PR queue and normalize the recognized updater proposals."""
+    search = f"repo:{repo} is:pr is:open base:{branch}"
+    seen, updates, total = set(), [], None
+    for page in range(1, MAX_SEARCH_RESULTS // PAGE_SIZE + 1):
+        params = urlencode({"q": search, "sort": "created", "order": "asc", "per_page": PAGE_SIZE, "page": page})
+        data = gh.api(f"search/issues?{params}")
+        count, items = data["total_count"], data["items"]
+        if data["incomplete_results"] or count > MAX_SEARCH_RESULTS:
+            raise CollectionError("the open pull request search was incomplete")
+        if (total is not None and count != total) or len(items) != min(PAGE_SIZE, count - len(seen)):
+            raise CollectionError("the open pull request search changed during collection")
+        total = count
+        for row in items:
+            number = row["number"]
+            if number in seen:
+                raise CollectionError("the open pull request search returned a duplicate")
+            seen.add(number)
+            if row["user"] is None:
+                continue
+            author = row["user"]["login"].casefold().removesuffix("[bot]")
+            if author in bots:
+                created = parse_time(row["created_at"])
+                updates.append({"number": number, "author": author, "created_at": utc_iso(created),
+                                "open_weekdays": open_weekdays(created, now)})
+        if len(seen) == total:
+            return updates
+    raise CollectionError("the open pull request search exceeded its result limit")

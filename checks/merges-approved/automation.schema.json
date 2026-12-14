@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["change-authors"],
+  "additionalProperties": false,
+  "properties": {
+    "change-authors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["login", "rationale", "approved-by"],
+        "additionalProperties": false,
+        "properties": {
+          "login": {"type": "string", "pattern": "^[A-Za-z0-9_-]+(?:\\[bot\\])?$"},
+          "rationale": {"type": "string", "pattern": "\\S"},
+          "approved-by": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}
+          }
+        }
+      }
+    }
+  }
+}

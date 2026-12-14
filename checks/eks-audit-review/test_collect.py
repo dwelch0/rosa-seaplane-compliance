@@ -2,6 +2,7 @@ import sys
 import tempfile
 import unittest
 from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,7 +16,9 @@ from collectors.aws.client import AwsError
 from collectors.runtime import CollectionError
 from tests.fakes import FakeAws, FakeGh, set_env
 
-collector = SourceFileLoader("eks_audit_collect", str(Path(__file__).with_name("collect"))).load_module()
+loader = SourceFileLoader("eks_audit_collect", str(Path(__file__).with_name("collect")))
+collector = module_from_spec(spec_from_loader(loader.name, loader))
+loader.exec_module(collector)
 DATE = "2026-01-02"
 CLUSTER = {"name": "example", "account": "example-ops", "region": "us-west-1", "audit-log-group": "/audit/example"}
 ACTOR = "iam:role/example-controller"

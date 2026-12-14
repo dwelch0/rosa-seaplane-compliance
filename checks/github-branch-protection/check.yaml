@@ -1,0 +1,36 @@
+id: github-branch-protection
+title: Repository branch protection
+kind: state
+targets: repos
+frequency: daily
+requirements:
+- id: KSI-CMT-VTD
+  why: Verifies that branch configuration requires review and CI status checks before merge.
+- id: KSI-MLA-EVC
+  why: Verifies that declared infrastructure validation contexts are required by the assessed branch.
+description: Reviews classic protection, active branch rulesets and Tide approval requirements for the assessed branch.
+limits:
+- The check records current configuration. The merge review check evaluates past changes and their approvals separately.
+- All applicable Tide queries must require both approval labels, and GitHub must require the configured gate context for Tide to count as enforcement.
+- Access to the applicable rulesets and their bypass lists is required to assess administrative enforcement.
+rules:
+  branch-protection.missing:
+    kind: violation
+    title: The branch lacks protection or required status checks
+    fix: Configure branch protection and required validation status checks.
+  branch-protection.no-review-gate:
+    kind: violation
+    title: The branch has no enforced review gate
+    fix: Require GitHub reviews or enforce the approval label gate through a required merge context.
+  branch-protection.force-push:
+    kind: violation
+    title: The branch admits force pushes
+    fix: Configure protection or a ruleset that blocks force pushes.
+  branch-protection.admin-bypass:
+    kind: violation
+    title: The branch protections permit bypass
+    fix: Apply the gate to administrators and remove rule bypass grants that bypass validation or review.
+  branch-protection.expected-context-missing:
+    kind: violation
+    title: An expected validation context is not required
+    fix: Add the declared validation context to branch protection or an applicable ruleset.

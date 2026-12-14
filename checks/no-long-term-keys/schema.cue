@@ -1,27 +1,26 @@
-// Shape of the evidence no-long-term-keys is evaluated against: the credentials
-// each principal holds in one target (an AWS account today), as collected by
-// collect. Matches fixtures/.
-//
-// Only machine credentials are recorded (access keys, tokens). Passwords and MFA
-// belong to people and are out of scope for this control.
-check: string
-collected_at:           string
-// Logical name of the target (e.g. "regional"), never an account ID.
-target:      string
-target_type: string
-collection: {
-	// False when the inventory could not be read in full. An incomplete collection
-	// must never pass. Zero principals with complete: true is valid.
-	complete:     bool
-	source:       string
-	generated_at: string
+import "time"
+
+check:        "no-long-term-keys"
+target:       string & !=""
+collected_at: time.Time
+generated_at: time.Time
+root:         #Root
+users: [...#User]
+expected: {
+	key_exceptions: [...{id: #Text, subject: #Text, expires: #Text}]
+	provenance: {...}
 }
-principals: [...{
-	principal_type: string
-	name:           string
-	credentials: [...{
-		credential_type: string
-		long_term:       bool
-		active:          bool
-	}]
-}]
+
+#Text: string & !=""
+
+#Root: {
+	access_key_present: bool
+	active_access_keys: int & >=0 & <=2
+	console_password:   bool
+}
+
+#User: {
+	name:               string & !=""
+	active_access_keys: int & >=0 & <=2
+	console_password:   bool
+}

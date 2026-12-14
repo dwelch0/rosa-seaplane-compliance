@@ -1,0 +1,17 @@
+id: KSI-CNA-ULN
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review AWS network configuration and compare a declared matrix of allowed and denied
+  platform TCP paths with recorded probe results.
+automation: >-
+  Each daily run reads Security Hub and queries raw path telemetry for the completed UTC day. A
+  denied probe needs a contemporaneous successful control, and a failed allowed probe is judged when
+  its destination is shown reachable.
+validation: >-
+  Tests exercise stale or mismatched series, failed controls and unexpected connectivity.
+  Integration verification requires deployed probes and a reviewed path matrix.
+gaps:
+- The probes cover TCP from dedicated platform test workloads.
+- Workload identity, application-layer authorization and hosted network paths require additional
+  evidence.

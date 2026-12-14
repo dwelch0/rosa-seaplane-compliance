@@ -1,0 +1,59 @@
+id: aws-public-entry-points
+title: Public AWS entry-point configuration
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-MAT
+  why: Compares discovered public entry points against reviewed approvals.
+- id: KSI-CNA-RNT
+  why: Checks declared authentication, transport and default endpoint settings for approved entry points.
+- id: KSI-CNA-RVP
+  why: Checks configured request-rate and WAF protections for approved entry points.
+description: Inventories public API gateways, load balancers, custom domains and CloudFront distributions
+  in each account and compares deployed protections with reviewed expectations.
+limits:
+- Gateway checks use deployed stages and assess public-capable REST and HTTP APIs even when their default endpoint is disabled.
+  Public custom-domain records cover the hostname approval and TLS policy. Gateway records cover deployed
+  stage authentication, throttling and WAF associations. Legacy stage-only fields for throttling, WAF and
+  default endpoints are accepted on custom-domain registrations. A custom domain cannot enforce an authentication
+  expectation on its own. Declare authorization on the gateway that serves it.
+- TLS expectations use `tls` for listed provider policies with a TLS 1.2 minimum, or an exact observed policy.
+  Gateway stages do not expose a TLS policy. Review TLS on the custom domain. An NLB registered for passthrough
+  can forward TCP without terminating TLS. Its TLS listeners still require the declared policy.
+- CloudFront viewer protocol settings are checked for every cache behavior alongside its certificate settings.
+  A distinct active REST canary requires separate authentication evidence and fails collection.
+- WebSocket APIs, classic load balancers and gateway load balancers are inventoried as unapproved.
+- A configured rate control requires deployed route throttling or a verified endpoint-wide blocking WAF rate rule.
+  Only IP aggregation is evaluated. Earlier rule groups are treated as possible bypasses because their inner rules
+  are not inspected. Shield subscription and protection observations are reported for context. Legacy CloudFront ACLs
+  establish an association only. Traffic testing and workload authorization require separate evidence.
+rules:
+  entry-points.unapproved:
+    kind: violation
+    title: A public entry point has no matching approval
+    fix: Remove unintended exposure or obtain an approved entry-point record.
+  entry-points.auth-missing:
+    kind: violation
+    title: A route lacks the declared authentication
+    fix: Apply the declared authentication to the exposed route before forwarding.
+  entry-points.rate-limit-missing:
+    kind: violation
+    title: A required rate limit is absent
+    fix: Apply a route throttle or an endpoint-wide blocking WAF rate rule.
+  entry-points.waf-missing:
+    kind: violation
+    title: A required web application firewall is absent
+    fix: Associate the required web application firewall with the entry point.
+  entry-points.tls-policy:
+    kind: violation
+    title: The TLS configuration differs from the declared policy
+    fix: Apply the approved TLS policy to each exposed listener, hostname or viewer behavior.
+  entry-points.default-endpoint:
+    kind: violation
+    title: A forbidden default endpoint is enabled
+    fix: Disable the default endpoint and use the approved access path.
+  entry-points.listed-not-found:
+    kind: incomplete
+    title: A reviewed entry point was not discovered
+    fix: Confirm the deployment and update any retired register entry.

@@ -1,7 +1,20 @@
 id: KSI-CMT-LMC
 owner: platform-team
 reviewed: false
-measures: ''
-automation: ''
-validation: ''
-gaps: []
+measures: >-
+  Checks review AWS management writes, Kubernetes audit activity, repository changes and the
+  revisions reported by deployment pipelines. Supporting AWS assessments cover audit trail
+  configuration and alarms for changes to it.
+automation: >-
+  Each daily run reads Security Hub, CloudTrail and the declared cluster audit log groups. GitHub
+  reviews and AWS CodePipeline Apply receipts supply revision evidence for the completed UTC day.
+validation: >-
+  Tests cover actor attribution, source and query limits, approval timing and applied revision
+  evidence. The integration reports retain the available observations for each target so a reviewer
+  can trace changes back to their sources.
+gaps:
+- Audit trail delivery and selectors need separate checks.
+- Hourly Kubernetes coverage can miss individual events within a populated hour.
+- Hosted cluster audit logs and protected central delivery need separate evidence.
+- Historical repository changes depend on GitHub retaining the relevant revisions and approval
+  records.

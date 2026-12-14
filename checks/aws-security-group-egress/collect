@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Read AWS security-group egress rules for one account."""
+
+import os
+import sys
+from ipaddress import ip_network
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws, AwsError
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import CollectionError, envelope, run
+from tool import environment
+
+
+def normalize(rule, prefixes):
+    protocol = rule["IpProtocol"].lower()
+    ids = [row["PrefixListId"] for row in rule.get("PrefixListIds", [])]
+    cidrs = {row[key] for field, key in (("IpRanges", "CidrIp"), ("Ipv6Ranges", "CidrIpv6"))
+             for row in rule.get(field, [])}
+    cidrs.update(cidr for identifier in ids for cidr in prefixes[identifier])
+    return {
+        "protocol": {"6": "tcp", "17": "udp"}.get(protocol, protocol),
+        "from_port": rule.get("FromPort"),
+        "to_port": rule.get("ToPort"),
+        "cidrs": sorted({str(ip_network(cidr)) for cidr in cidrs}),
+        "prefix_lists": ids,
+        "referenced_groups": [row["GroupId"] for row in rule.get("UserIdGroupPairs", [])],
+    }
+
+
+def read_region(aws, region, incomplete):
+    groups = aws.list("ec2", "describe-security-groups", "SecurityGroups", region=region)
+    ids = {row["PrefixListId"] for group in groups for rule in group["IpPermissionsEgress"]
+           for row in rule.get("PrefixListIds", [])}
+    prefixes = {}
+    for identifier in sorted(ids):
+        try:
+            rows = aws.list("ec2", "get-managed-prefix-list-entries", "Entries", "--prefix-list-id", identifier,
+                            region=region)
+        except AwsError:
+            incomplete.append(f"could not resolve prefix list {identifier} in {region}")
+            rows = []
+        prefixes[identifier] = [row["Cidr"] for row in rows]
+    return {"region": region, "security_groups": [
+        {"id": group["GroupId"], "name": group["GroupName"], "vpc": group["VpcId"],
+         "default": group["GroupName"] == "default", "egress": [normalize(rule, prefixes) for rule in group["IpPermissionsEgress"]]}
+        for group in groups
+    ]}
+
+
+def collect(target, aws=None, gh=None, config=None):
+    config = environment.load() if config is None else config
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    gh = Gh() if gh is None else gh
+    if not config["regions"]:
+        raise CollectionError("no AWS region is configured for security group discovery")
+    regions = sorted({row["RegionName"] for row in aws.list("ec2", "describe-regions", "Regions",
+                       region=config["regions"][0])})
+    if not set(config["regions"]) <= set(regions):
+        raise CollectionError("an expected region is absent from the enabled-region inventory")
+    register = read_register(gh, config["records"], "exceptions", environment=config["name"], account=target)
+    exceptions = [{key: entry[key] for key in ("id", "subject", "region", "expires")}
+                  for entry in register["entries"] if entry["kind"] == "egress"]
+    incomplete = []
+    return envelope(target, regions=[read_region(aws, region, incomplete) for region in regions], incomplete=incomplete,
+                    expected={"exceptions": exceptions, "provenance": register["provenance"]})
+
+
+if __name__ == "__main__":
+    run(collect)

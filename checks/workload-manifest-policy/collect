@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Read normalized workload facts from charts at one pinned repository revision."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.github.source_tree import pinned_source
+from collectors.iac_configuration import observations
+from collectors.runtime import CollectionError, envelope, run
+from tool import environment
+
+
+def collect(target, gh=None, config=None):
+    config = environment.load() if config is None else config
+    gh = Gh() if gh is None else gh
+    entries = [entry for entry in config["manifests"] if entry["repository"] == target]
+    roots = config["manifest-roots"].get(target, [])
+    if not roots:
+        raise CollectionError("no charts are declared for the target repository")
+    deployment = config["deployment"] or {}
+    branch = deployment.get("branch") if deployment.get("repository") == target else None
+    register = read_register(gh, config["records"], "exceptions", environment=config["name"])
+    expected = {"exceptions": [entry["subject"] for entry in register["entries"]
+                               if entry["kind"] == "workload-policy" and entry["account"] is None
+                               and entry["region"] in (None, "global")],
+                "provenance": register["provenance"]}
+    with pinned_source(target, branch, gh) as (branch, revision, root):
+        evidence = observations(root, entries, roots)
+    return envelope(target, revision=revision, expected=expected, **evidence)
+
+
+if __name__ == "__main__":
+    run(collect)

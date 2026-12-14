@@ -1,212 +1,116 @@
-# merges-approved. Input: one target collected by checks/merges-approved/collect.
 package checks.merges_approved
 
 import rego.v1
 
-compliant_pr := {
-	"number": 201,
-	"author": "alice",
-	"merged_by": "bob",
-	"author_is_bot": false,
-	"automated_change": {
-		"author_allowlisted": false, "gate_defined": false, "gate_labels_present": true,
-		"merged_by_merge_automation": true, "all_commits_by_author": true,
-	},
-	"approved_by": ["bob"],
-	"approval_sources": ["github-review"],
-	"history_truncated": false,
-	"required_checks": [{"context": "ci/build", "result": "success"}],
-	"checks_complete": true,
-	"status_check_state": "SUCCESS",
+empty_labels := {"reviewers": [], "review_labeler": "", "approval_labeler": ""}
+
+good_review := {"reviewer": "reviewer", "state": "approved", "commit": "current", "human": true, "could_push": true}
+
+merge := {
+	"number": 7,
+	"author": "author",
+	"head": "current",
+	"merged_by": "integrator",
+	"merged_at": "2026-02-01T10:00:00Z",
+	"reviews": [good_review],
+	"approvals_complete": true,
+	"label_approval": empty_labels,
+	"statuses": [{"context": "verify", "state": "success"}],
+	"statuses_readable": true,
 }
 
 base := {
 	"check": "merges-approved",
-	"covers_date": "2026-09-06",
-	"window": {"start": "2026-09-06T00:00:00Z", "end": "2026-09-07T00:00:00Z"},
-	"repository": "openshift-online/example",
-	"base_ref": "main",
+	"branch": "main",
+	"direct_pushes": [],
+	"pull_requests": [merge],
+	"required_contexts": ["verify"],
+	"expected": {"automation": {"exemption_approved": false, "bots": [], "known_bots": ["example"]}, "labeler": "labeler[bot]"},
+	"incomplete": [],
 }
 
-test_github_approval_passes if {
-	count(deny) == 0 with input as object.union(base, {"pull_requests": [compliant_pr]})
-}
+with_merge(changes) := object.union(base, {"pull_requests": [object.union(merge, changes)]})
 
-test_prow_approval_passes if {
-	pr := object.union(compliant_pr, {"approved_by": ["dave"], "approval_sources": ["prow"], "merged_by": "openshift-merge-bot"})
-	count(deny) == 0 with input as object.union(base, {"pull_requests": [pr]})
-}
-
-test_no_approval_is_denied if {
-	pr := object.union(compliant_pr, {"approved_by": [], "approval_sources": []})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "without a non-author approval")
-}
-
-test_self_approval_is_denied if {
-	pr := object.union(compliant_pr, {"approved_by": ["alice"], "approval_sources": ["prow"]})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "without a non-author approval")
-}
-
-test_self_approval_among_others_still_needs_a_non_author if {
-	pr := object.union(compliant_pr, {"approved_by": ["alice", "bob"]})
-	count(deny) == 0 with input as object.union(base, {"pull_requests": [pr]})
-}
-
-test_truncated_history_is_noted if {
-	pr := object.union(compliant_pr, {"approved_by": [], "history_truncated": true})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "history was truncated")
-}
-
-test_bot_authored_without_approver_is_denied_and_says_so if {
-	pr := object.union(compliant_pr, {"author": "dep-bot", "author_is_bot": true, "approved_by": [], "approval_sources": []})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "author is a bot")
-}
-
-test_self_merge_is_denied if {
-	violations := deny with input as {
-		"check": "merges-approved",
-		"repository": "openshift-online/example",
-		"base_ref": "main",
-		"pull_requests": [object.union(compliant_pr, {"merged_by": "alice"})],
-	}
-	some msg in violations
-	contains(msg, "by its own author")
-}
-
-test_required_check_not_passing_is_denied_naming_the_check_and_result if {
-	every result in {"failure", "pending", "neutral", "missing"} {
-		pr := object.union(compliant_pr, {"required_checks": [{"context": "ci/build", "result": result}]})
-		violations := deny with input as object.union(base, {"pull_requests": [pr]})
-		some msg in violations
-		contains(msg, "required check ci/build not passing")
-		contains(msg, result)
-		contains(msg, "merge-review.required-check-not-passing")
+rules(evidence) := result if {
+	denials := deny with input as evidence
+	result := {id |
+		some denial in denials
+		id := regex.find_all_string_submatch_n(`\[rule: ([^\]]+)\]$`, denial, 1)[0][1]
 	}
 }
 
-test_only_the_failing_required_check_is_named if {
-	pr := object.union(compliant_pr, {"required_checks": [
-		{"context": "ci/build", "result": "success"},
-		{"context": "ci/lint", "result": "failure"},
-	]})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	count(violations) == 1
-	some msg in violations
-	contains(msg, "ci/lint")
+test_direct_push_remains_visible_with_later_approved_merge if {
+	rules(base) == set()
+	rules(object.union(base, {"direct_pushes": ["first-parent-sha"]})) == {"merge-review.direct-push"}
 }
 
-test_the_overall_rollup_is_not_judged if {
-	# A pending or failing OVERALL state with every required check passing is not a denial.
-	pr := object.union(compliant_pr, {"status_check_state": "PENDING"})
-	count(deny) == 0 with input as object.union(base, {"pull_requests": [pr]})
-	pr2 := object.union(compliant_pr, {"status_check_state": "FAILURE"})
-	count(deny) == 0 with input as object.union(base, {"pull_requests": [pr2]})
+test_missing_approval_and_near_misses if {
+	rules(base) == set()
+	rules(with_merge({"reviews": []})) == {"merge-review.no-approval"}
+	rules(with_merge({"reviews": [object.union(good_review, {"could_push": false})]})) == {"merge-review.no-approval"}
+	rules(with_merge({"reviews": [object.union(good_review, {"reviewer": "author"})]})) == {"merge-review.no-approval"}
+	rules(with_merge({"reviews": [object.union(good_review, {"reviewer": "example"})]})) == {"merge-review.no-approval"}
 }
 
-test_no_required_checks_means_no_status_check_denial if {
-	pr := object.union(compliant_pr, {"required_checks": []})
-	count(deny) == 0 with input as object.union(base, {"pull_requests": [pr]})
+test_automation_exemption_requires_explicit_approval_for_the_bot if {
+	bot := with_merge({"author": "example", "reviews": []})
+	listed := object.union(base.expected, {"automation": {"exemption_approved": false, "bots": ["example"], "known_bots": ["example"]}})
+	rules(object.union(bot, {"expected": listed})) == {"merge-review.no-approval"}
+	approved_bot := object.union(listed, {"automation": object.union(listed.automation, {"exemption_approved": true})})
+	rules(object.union(bot, {"expected": approved_bot})) == set()
+	other := with_merge({"author": "other", "reviews": []})
+	rules(object.union(other, {"expected": approved_bot})) == {"merge-review.no-approval"}
 }
 
-test_unknown_is_neither_a_violation_nor_a_pass if {
-	# Check runs unreadable and the required context not among the statuses: we cannot tell.
-	pr := object.union(compliant_pr, {"required_checks": [{"context": "ci/build", "result": "unknown"}]})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	count({m | some m in violations; contains(m, "merge-review.required-check-not-passing")}) == 0
-	some msg in violations
-	contains(msg, "merge-review.checks-incomplete")
+test_label_gate_approval_needs_verified_actors_and_independent_lgtm if {
+	labels := {"reviewers": ["reviewer"], "review_labeler": "labeler[bot]", "approval_labeler": "labeler[bot]"}
+	valid := with_merge({"reviews": [], "label_approval": labels})
+	rules(valid) == set()
+	wrong := with_merge({"reviews": [], "label_approval": object.union(labels, {"review_labeler": "reviewer"})})
+	rules(wrong) == {"merge-review.no-approval"}
+	self := with_merge({"reviews": [], "label_approval": object.union(labels, {"reviewers": ["author"]})})
+	rules(self) == {"merge-review.no-approval"}
 }
 
-test_incomplete_checks_are_reported_never_passed if {
-	pr := object.union(compliant_pr, {"checks_complete": false})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "could not all be read")
-	contains(msg, "merge-review.checks-incomplete")
+test_prow_labeler_and_non_author_lgtm_allow_authors_approve if {
+	# The label establishes /approve even when its Prow command came from the author.
+	labels := {"reviewers": ["reviewer"], "review_labeler": "labeler[bot]", "approval_labeler": "labeler[bot]"}
+	expected := object.union(base.expected, {"labeler": "labeler[bot]"})
+	valid := object.union(with_merge({"reviews": [], "label_approval": labels}), {"expected": expected})
+	rules(valid) == set()
+	wrong := with_merge({"reviews": [], "label_approval": object.union(labels, {"review_labeler": "other[bot]", "approval_labeler": "other[bot]"})})
+	denials := deny with input as object.union(wrong, {"expected": expected})
+	some msg in denials
+	contains(msg, "labels applied by the wrong actor")
 }
 
-test_evidence_without_the_completeness_flag_is_not_a_pass if {
-	pr := object.remove(compliant_pr, ["checks_complete"])
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "could not all be read")
+test_approval_of_an_old_pr_head_does_not_count if {
+	stale := with_merge({"head": "current", "reviews": [object.union(good_review, {"commit": "previous"})]})
+	rules(stale) == {"merge-review.no-approval"}
 }
 
-test_a_day_without_merges_passes if {
-	count(deny) == 0 with input as {"check": "merges-approved", "repository": "openshift-online/example", "base_ref": "main", "covers_date": "2026-09-06", "window": {"start": "2026-09-06T00:00:00Z", "end": "2026-09-07T00:00:00Z"}, "pull_requests": []}
+test_no_approval_distinguishes_self_approval_and_absent_reviews if {
+	self := with_merge({"reviews": [object.union(good_review, {"reviewer": "author"})]})
+	self_denials := deny with input as self
+	some self_msg in self_denials
+	contains(self_msg, "self-approval")
+	empty_denials := deny with input as with_merge({"reviews": []})
+	some empty_msg in empty_denials
+	contains(empty_msg, "no eligible review")
 }
 
-test_ignores_other_ars_evidence if {
-	count(deny) == 0 with input as {
-		"check": "merge-gate-enforced",
-		"repository": "openshift-online/example",
-		"branch": "main",
-		"protection": {},
-	}
+test_required_check_must_succeed_before_merge if {
+	rules(base) == set()
+	rules(with_merge({"statuses": [{"context": "verify", "state": "failure"}]})) == {"merge-review.required-check-not-passing"}
+	rules(with_merge({"statuses": []})) == {"merge-review.required-check-not-passing"}
 }
 
-test_deny_message_names_repo if {
-	pr := object.union(compliant_pr, {"approved_by": [], "approval_sources": []})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "openshift-online/example")
+test_unreadable_statuses_create_incomplete_evidence if {
+	rules(base) == set()
+	unreadable := with_merge({"statuses": [], "statuses_readable": false})
+	rules(object.union(unreadable, {"incomplete": ["status read failed"]})) == {"merge-review.incomplete"}
 }
 
-# Automation exemption: a bot change with no human approver.
-automated_pr := object.union(compliant_pr, {
-	"author": "dep-bot", "author_is_bot": true, "approved_by": [], "approval_sources": [],
-	"merged_by": "merge-bot",
-	"automated_change": {
-		"author_allowlisted": true, "gate_defined": true, "gate_labels_present": true,
-		"merged_by_merge_automation": true, "all_commits_by_author": true,
-	},
-})
-
-test_automation_exemption_passes_when_every_fact_holds if {
-	count(deny) == 0 with input as object.union(base, {"pull_requests": [automated_pr]})
-}
-
-test_each_unmet_fact_denies_and_is_named if {
-	# author_allowlisted is covered by its own test: without it the message is the generic one.
-	every fact in automation_facts - {"author_allowlisted"} {
-		pr := object.union(automated_pr, {"automated_change": object.union(automated_pr.automated_change, {fact: false})})
-		violations := deny with input as object.union(base, {"pull_requests": [pr]})
-		some msg in violations
-		contains(msg, "automation exemption not met")
-		contains(msg, fact)
-	}
-}
-
-test_exemption_never_applies_to_a_non_allowlisted_bot if {
-	pr := object.union(automated_pr, {"automated_change": object.union(automated_pr.automated_change, {"author_allowlisted": false})})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "without a non-author approval")
-}
-
-test_exemption_does_not_waive_a_failing_required_check if {
-	pr := object.union(automated_pr, {"required_checks": [{"context": "ci/build", "result": "failure"}]})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "required check ci/build not passing")
-}
-
-test_exemption_does_not_waive_self_merge if {
-	pr := object.union(automated_pr, {"merged_by": "dep-bot"})
-	violations := deny with input as object.union(base, {"pull_requests": [pr]})
-	some msg in violations
-	contains(msg, "by its own author")
-}
-
-test_a_human_approver_still_passes_without_the_exemption if {
-	pr := object.union(compliant_pr, {"approved_by": ["bob"]})
-	count(deny) == 0 with input as object.union(base, {"pull_requests": [pr]})
+test_incomplete_does_not_hide_unrelated_direct_push if {
+	rules(object.union(base, {"incomplete": ["history cap"], "direct_pushes": ["direct-sha"]})) == {"merge-review.direct-push", "merge-review.incomplete"}
 }

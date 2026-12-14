@@ -1,0 +1,16 @@
+{
+  "check": "aws-security-group-egress",
+  "target": "example",
+  "collected_at": "2026-01-02T00:00:00Z",
+  "regions": [{
+    "region": "example-region",
+    "security_groups": [{
+      "id": "sg-sample",
+      "name": "worker", "vpc": "vpc-test", "default": false,
+      "egress": [{"protocol": "tcp", "from_port": 443, "to_port": 443,
+                  "cidrs": ["0.0.0.0/0"], "prefix_lists": [], "referenced_groups": []}]
+    }]
+  }],
+  "incomplete": [],
+  "expected": {"exceptions": [], "provenance": {"local": true, "file": "exceptions.yaml"}}
+}

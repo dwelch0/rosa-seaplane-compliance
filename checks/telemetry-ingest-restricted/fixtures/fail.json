@@ -1,0 +1,26 @@
+{
+  "check": "telemetry-ingest-restricted",
+  "target": "example",
+  "collected_at": "2026-01-03T00:00:00Z",
+  "expected": {
+    "provenance": {
+      "local": true,
+      "file": "entry-points.yaml"
+    }
+  },
+  "gateways": [
+    {
+      "name": "example-gateway",
+      "routes": [{"path": "/write", "method": "POST", "resource": "api/test-stage/POST/write", "authorization": [["identity"]], "uri": "https://sink.example.invalid/api", "integration_type": "http", "tenant_sources": ["method.request.path.tenant"], "integration_path": "/api"}],
+      "statements": [{"effect": "allow", "principals": ["*"], "not_principal": false, "actions": ["invoke"], "not_action": false, "resources": ["api/*/POST/write"], "not_resource": false, "conditions": [{"comparison": "not-equal", "attribute": "identity", "values": ["role/reviewed-ingestion"]}]}],
+      "expected": {
+        "write_paths": [
+          "/write"
+        ],
+        "assignments": [{"name": "example-*", "tags": {}, "writers": {"/write": ["role/reviewed-ingestion"]}}]
+      },
+      "api": "example-gateway",
+      "tags": {}
+    }
+  ]
+}

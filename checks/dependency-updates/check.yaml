@@ -1,0 +1,24 @@
+id: dependency-updates
+title: Dependency update configuration and review age
+kind: state
+targets: repos
+frequency: daily
+requirements:
+- id: KSI-SCR-MON
+  why: Provides evidence that repositories with recognized dependency manifests configure version update monitoring.
+- id: KSI-SVC-EIS
+  why: Identifies open version updates that exceed the declared review age target.
+description: Checks the assessed revision for recognized dependency manifests and updater configuration, then reviews the age of open updater pull requests.
+limits:
+- Records one example per recognized ecosystem in the pinned tree. Discovery covers go.mod, package.json, requirements text files, Dockerfiles, Containerfiles, Chart.yaml and Terraform provider declarations. Submodule contents are outside the tree.
+- Reads .github/dependabot.yml or .github/dependabot.yaml and repository Renovate JSON or JSON5 configuration. Coverage is by ecosystem. Directory filters, inherited presets, updater execution and vulnerability monitoring require separate evidence.
+- Pull request age uses whole elapsed UTC weekdays. The open queue depends on the GitHub search index, and a truncated result fails collection.
+rules:
+  dependency-updates.unmonitored:
+    kind: violation
+    title: An ecosystem with dependency manifests lacks configured updater coverage
+    fix: Configure an updater for the uncovered ecosystem on the assessed branch.
+  dependency-updates.overdue:
+    kind: violation
+    title: Open dependency updates exceeded their review age target
+    fix: Review and merge, close, or supersede the update through the normal review process.

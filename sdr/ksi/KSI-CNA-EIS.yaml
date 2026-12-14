@@ -1,0 +1,17 @@
+id: KSI-CNA-EIS
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review configured detection and scanning services and look for prolonged unhealthy or
+  unsynchronized platform applications.
+automation: >-
+  Each daily run reads Security Hub assessments for GuardDuty and Inspector configuration. The
+  application check summarizes one-minute health and synchronization samples for the completed UTC
+  day.
+validation: >-
+  Tests exercise unavailable assessments, missing samples and unhealthy periods. Integration
+  verification evaluates detector assessments and application timestamps for each declared target.
+gaps:
+- Configuration and sampled health establish a limited view of detection.
+- Alert delivery, triage, remediation, scan coverage and cluster objects outside the monitored
+  inventory need separate evidence.

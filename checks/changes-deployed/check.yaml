@@ -4,54 +4,32 @@ kind: event
 targets: pipelines
 frequency: daily
 requirements:
-- id: KSI-CMT-VTD
-  why: Verifies that merged changes reached the environment through a successful deployment.
-description: GitHub merge commits are matched to successful CodePipeline runs. A later run can satisfy a merge
-  if it applied a commit containing that change. The check also compares the deployed revision with the branch
-  head.
+- id: KSI-CMT-RMV
+  why: Verifies that merged changes reached the environment through a pipeline applying a version-controlled revision.
+- id: KSI-CMT-LMC
+  why: Reconciles logged merge activity against the pipeline's observed executions and applied revision.
+description: Compares merges in a UTC day that match the pipeline's push filters with the latest successful execution's applied revision.
+  Reviews the newest execution for failures and delays.
 limits:
-- Coverage includes configured pipelines and one UTC day of merges. Direct pushes are checked only through
-  the branch head. A day with no merges has no merged changes to verify.
-- Runs are read through collection time. Backfills use the current branch head and latest run. Changes within
-  the configured deployment delay can still be pending.
-- Execution history is capped at 30 pages of 100 runs and merge history at 20 pages of 50 PRs. Reaching either
-  cap with more history to read makes coverage incomplete.
-- Ancestry checks consider up to three later successful runs per change. A later deployment outside that search
-  can be missed.
-- A successful legacy run without an Apply record uses its source commit, based on the pipeline’s build assertion.
-  A later successful deployment can recover a failed run.
-- Application health and optional pre-merge end-to-end tests are outside this check.
+- The newest 50 executions are assessed through collection time. Backfills use the current applied
+  revision and push filter configuration. A missing successful execution or Apply receipt leaves revision evidence incomplete.
+- Every merge on the configured branch is in scope when the pipeline has no explicit trigger. An explicit trigger limits scope to matching branch pushes.
+- Merge history is limited to 20 pages of 50 pull requests. A capped merge history or changed-file list raises a collection error.
+- Application health and other changes outside the selected pipeline and merge history require separate evidence.
 rules:
-  deployment.collection-incomplete:
+  deployment.not-deployed:
+    kind: violation
+    title: A merged change is overdue for deployment
+    fix: Investigate the pipeline and deploy a revision containing the merged change.
+  deployment.latest-failed:
+    kind: violation
+    title: The latest run failed or stopped without a more recent successful execution
+    fix: Investigate the failed or stopped run and deploy a corrected revision.
+  deployment.stuck:
+    kind: violation
+    title: The latest execution exceeded the deployment delay
+    fix: Investigate the running execution and address the cause of the delay.
+  deployment.no-applied-record:
     kind: incomplete
-    title: The deployment history could not be fully read
-    fix: Read the reason in the message (a page cap, a record or a comparison that failed). Fix the access
-      and re-run (for a past day, `make run CHECK=changes-deployed DATE=<day>`). Until then nothing can be concluded about
-      whether changes reached this environment.
-  deployment.change-not-deployed:
-    kind: violation
-    title: A merged change was never deployed by a successful run
-    fix: 'Find out why the pipeline never applied it (open the failed or missing run), fix the cause and
-      re-run the pipeline on the current head of the branch: that also deploys the earlier changes the
-      head contains.'
-  deployment.head-not-deployed:
-    kind: violation
-    title: The environment is not running the head of the branch
-    fix: Re-run the pipeline on the head of the branch and fix whatever made the last run fail or never
-      start. Until it succeeds the environment is running older code than was merged.
-  deployment.latest-execution-failed:
-    kind: violation
-    title: The latest deployment run failed and was not recovered
-    fix: Open the failed run, fix the cause and re-run it. A failed run that a later successful run recovers
-      is not reported.
-  deployment.latest-execution-stuck:
-    kind: violation
-    title: The latest deployment run is stuck
-    fix: Open the run and find what it is waiting for. Stop it and start it again if it cannot finish,
-      then confirm the environment reaches the head of the branch.
-  deployment.record-contradicts-status:
-    kind: violation
-    title: The pipeline's applied record contradicts the run's status
-    fix: The run's status and its own applied record disagree (for example a succeeded run that says it
-      applied nothing, or applied another commit). Inspect that run's Apply step and fix the pipeline,
-      since its record is what the deployment check relies on.
+    title: The observed history has no verified applied revision
+    fix: Verify a successful pipeline execution and its exported Apply output revision.

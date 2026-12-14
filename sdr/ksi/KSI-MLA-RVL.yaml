@@ -1,0 +1,20 @@
+id: KSI-MLA-RVL
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review successful AWS management writes and Kubernetes audit activity against scoped
+  approvals, evaluate configured routes for threat findings, and detect missing, duplicate
+  or inconsistent application audit events for observed gateway forwarding attempts.
+automation: >-
+  Each daily run reads CloudTrail and EKS audit logs for the completed UTC day, approved actor
+  records, and configured EventBridge, CloudWatch and SNS routing. The audit trail check correlates
+  CloudWatch gateway access records with Loki application logs by generated request ID and checks
+  caller, method and time.
+validation: >-
+  Tests exercise activity attribution, audit gaps, notification routing and request
+  reconciliation. Integration verification of request reconciliation requires deployed gateway
+  request ID mappings and application audit events.
+gaps:
+- The audit trail covers declared gateway and application streams within the correlation window.
+- Confirming delivery, escalation recipients, response times and triage outcomes requires
+  evidence from the incident response service.

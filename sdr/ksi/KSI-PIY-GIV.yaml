@@ -1,0 +1,18 @@
+id: KSI-PIY-GIV
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks reconcile scoped accounts, opted-in regions, Kubernetes clusters and deployment pipelines
+  against the declared boundary. The running image inventory identifies application and
+  initialization containers observed on running pods.
+automation: >-
+  Each daily run checks the account snapshot and AWS discovery APIs. Cluster telemetry supplies pod
+  status, image references and runtime image identities.
+validation: >-
+  Tests exercise boundary mismatches, missing metrics and image observations. Integration runs
+  enumerated running image sources in both declared clusters.
+gaps:
+- Accounts outside the snapshot and additional resource types need separate discovery.
+- Runtime inventory is a point-in-time view.
+- Images absent from all observed metric series, signatures and artifact provenance require other
+  sources.

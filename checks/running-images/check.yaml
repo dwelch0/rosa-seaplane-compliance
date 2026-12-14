@@ -1,0 +1,31 @@
+id: running-images
+title: Running container image sources and pins
+kind: state
+targets: clusters
+frequency: daily
+requirements:
+- id: KSI-PIY-GIV
+  why: Adds the observed platform-cluster container images and runtime image IDs to the component inventory.
+- id: KSI-SCR-MIT
+  why: Corroborates that workloads reference approved image sources and immutable digests.
+- id: KSI-SCR-MON
+  why: Provides image identities for correlation with separate supply-chain and vulnerability monitoring evidence.
+description: Inventories application and init containers observed on running pods. Compares their declared and observed image sources and checks declared digest pinning.
+limits:
+- The inventory covers all namespaces in configured platform clusters at one instant. Pods outside Running phase are excluded by identity. Init containers can be absent, and their absence alone does not establish a gap.
+- An empty or partial phase feed leaves coverage incomplete. Without an expected inventory the check cannot detect individual workloads or containers absent from every relevant series.
+- Metrics arrive through the telemetry gateway and provide corroboration. Image IDs describe the runtime observations. Separate evidence is needed for signature, provenance and scan verification, and for node and non-Kubernetes images.
+- The private registry expectation uses the declared account parameter in the cluster region or the configured private deployment file. If both are unavailable, independent image findings are still evaluated and private registry coverage is incomplete.
+rules:
+  images.unapproved-registry:
+    kind: violation
+    title: A container image uses an unapproved registry host
+    fix: Use an approved registry host or provide a reviewed, time-limited exception for the exact reference.
+  images.unpinned:
+    kind: violation
+    title: A declared container image lacks a SHA-256 digest pin
+    fix: Set the workload image reference to a verified SHA-256 digest.
+  images.coverage:
+    kind: incomplete
+    title: Image inventory or registry coverage is incomplete
+    fix: Verify pod phase and image metric coverage and resolve any missing private registry configuration.

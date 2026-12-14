@@ -2,15 +2,18 @@ id: KSI-CMT-VTD
 owner: platform-team
 reviewed: false
 measures: >-
-  We check default-branch protection, independent approval and required statuses on merged PRs.
-  CodePipeline records show whether each merged commit reached the environment, directly or in a later revision.
-  Argo CD metrics show whether deployed applications settled during the lookback window (normally 30 minutes).
+  Checks review default-branch protection, independent merge approval and the required CI results at
+  merge time. When a declared deployment image pin changes, the check reviews build and artifact
+  policy results on the exact source revision.
 automation: >-
-  Read-only collectors gather GitHub, Prow, CodePipeline and application metrics. Missing records, paging limits
-  and stale metrics can leave coverage incomplete. PR history alone cannot distinguish administrator bypass.
-  Daily snapshots can miss short outages. Optional pre-merge end-to-end tests are outside scope.
+  Each daily run reads GitHub rulesets, Tide and Prow approval evidence, revision and merge history,
+  and build results from the configured CI publisher.
 validation: >-
-  Pass and fail fixtures exercise all four checks, including missing approvals, failed deployments and unhealthy
-  applications. The pipeline verifies the applied revision against its source. Findings can be reproduced from
-  saved evidence. Daily collection is planned and currently runs manually from a developer laptop.
-gaps: []
+  Tests exercise missing approval or build evidence, mismatched source revisions, and build and
+  policy results that arrived after merge. Integration verification checks the persisted merge
+  records and the pinned image source revisions.
+gaps:
+- Build evidence covers declared image pins.
+- Digest-only and opaque tags need trusted provenance.
+- Required status and reviewer configuration are read at collection time.
+- Periodic CI jobs and direct writes outside the assessed history need separate evidence.

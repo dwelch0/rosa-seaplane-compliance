@@ -1,0 +1,18 @@
+id: KSI-SVC-PRR
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks look for unused cloud resources and dangling references and review whether declared
+  lifecycle changes updated a linked procedure or had an independent pre-merge review.
+automation: >-
+  Each daily run reads the AWS resource inventory, CloudTrail allocation history where applicable,
+  provider DNS and cluster namespace observations. GitHub changed-file lists, comments and submitted
+  reviews supply the procedure evidence for the completed UTC day.
+validation: >-
+  Tests exercise unused resources, unresolved ownership, DNS ambiguity, and which file changes and
+  review records count as evidence. Integration verification uses the exact inventories and merge
+  history available for each target.
+gaps:
+- Teardown duration and ownership of untagged resources need separate evidence.
+- Effective security-group use and procedure quality require separate evidence.
+- Missing review records and historical deletion-to-resource correlation remain coverage gaps.

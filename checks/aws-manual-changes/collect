@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Collect daily successful management writes from every enabled region."""
+import json
+import os
+import sys
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import cloud_changes, logs_insights, sts_activity
+from collectors.aws.client import Aws
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import envelope, run
+from lib.day_window import configured_window, parse_time
+from tool import environment
+
+
+def trail_events(aws, region, groups, start, end):
+    events, incomplete = [], []
+    for group in groups:
+        try:
+            result = logs_insights.query(aws, region=region, log_group=group,
+                                         start=start, end=end, expression="fields @message")
+            rows = result["rows"]
+        except logs_insights.LogsInsightsRowLimit as error:
+            rows = error.rows
+            incomplete.append(f"{region}: {group}: {error}")
+        events.extend(json.loads(row["@message"]) for row in rows)
+    return events, incomplete
+
+
+def scan(aws, region, groups, owner, start, end):
+    history = True
+    if groups:
+        try:
+            events, incomplete = trail_events(aws, region, groups, start, end)
+        except logs_insights.LogsInsightsError as error:
+            if "AccessDenied" not in str(error):
+                raise
+        else:
+            changes, excluded = cloud_changes.summarize(
+                events, region=region, owner=owner, start=start, end=end, history=False)
+            # A quiet or undelivered log cannot establish an empty day by itself.
+            if changes or incomplete:
+                history = False
+    if history:
+        incomplete = []
+        try:
+            events = cloud_changes.lookup(aws, region, start, end)
+        except cloud_changes.LookupPageLimit as error:
+            events = error.events
+            incomplete.append(f"{region}: {error}")
+        changes, excluded = cloud_changes.summarize(
+            events, region=region, owner=owner, start=start, end=end, history=True)
+    return {"region": region, "source": "event-history" if history else "trail-logs",
+            "excluded": excluded, "changes": changes}, incomplete
+
+
+def collect(target):
+    config = environment.load()
+    window = configured_window(os.environ["RSC_DATE"])
+    start, end = parse_time(window["start"]), parse_time(window["end"])
+    baseline = read_register(Gh(), config["records"], "cloud-automation",
+                             environment=config["name"], account=target)
+    expected = {"automation": [
+        {"actor": entry["actor"], "region": entry["region"], "id": entry["id"],
+         "class": entry["class"], "status": entry["status"], "source_reference": entry["source-reference"],
+         "allowed_sensitive_events": entry["allowed-sensitive-events"]}
+        for entry in baseline["entries"]
+    ], "provenance": baseline["provenance"]}
+    trails = defaultdict(list)
+    for trail in config["trail-log-groups"]:
+        if trail["account"] == target:
+            trails[trail["region"]].append(trail["log-group"])
+    aws = Aws(os.environ["AWS_PROFILE"])
+    regions = sts_activity.enabled_regions(aws, config["regions"])
+    owner = aws.call("sts", "get-caller-identity", "--region", regions[0], region=regions[0])["Account"]
+    scans, incomplete = [], []
+    with ThreadPoolExecutor(max_workers=len(regions)) as pool:
+        results = pool.map(lambda region: scan(aws, region, trails[region], owner, start, end), regions)
+        for region_scan, partial in results:
+            scans.append(region_scan)
+            incomplete.extend(partial)
+    return envelope(target, scans=scans, expected=expected, incomplete=incomplete)
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

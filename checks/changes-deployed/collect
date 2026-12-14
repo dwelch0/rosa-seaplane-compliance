@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Read pipeline history and Git ancestry for one deployment target."""
 import os
 import sys
 from pathlib import Path
@@ -6,25 +7,63 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from collectors.aws.client import Aws
-from collectors.github.commits import Gh, default_branch
-from collectors.runtime import CollectionError, run
-from lib.day_window import configured_window
+from collectors.aws.codepipeline import matches_push, push_path_filters, recent_deployment
+from collectors.github.commits import Containment, Gh, default_branch, read_merged_pull_requests
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for, parse_time
 from tool import environment
-import deployment_pipeline
+
+FILE_PAGE_SIZE = 100
+FILE_PAGE_LIMIT = 30
 
 
-def collect(target):
-    if not os.getenv("GITHUB_TOKEN"):
-        raise CollectionError("set GITHUB_TOKEN for read access")
-    day = configured_window(os.getenv("RSC_DATE"))
-    config = environment.deployment()
-    if not any(p["name"] == target for p in config["pipelines"]):
-        raise CollectionError(f"pipeline {target} is not in the environment's deployment block")
-    gh = Gh()
-    branch = config.get("branch") or default_branch(gh, config["repository"])
-    aws = Aws(os.environ["AWS_PROFILE"], interval=float(os.getenv("RSC_PIPELINE_INTERVAL", "0.2")))
-    return deployment_pipeline.collect(aws, gh, os.environ["RSC_CHECK"], target, config["repository"],
-                                       branch, config["allowed_lag_minutes"], day, environment.load()["regions"])
+def changed_files(gh, repository, number):
+    paths = set()
+    for page in range(1, FILE_PAGE_LIMIT + 1):
+        rows = gh.api(f"repos/{repository}/pulls/{number}/files?per_page={FILE_PAGE_SIZE}&page={page}")
+        for row in rows:
+            paths.add(row["filename"])
+            if row["status"] == "renamed":
+                paths.add(row["previous_filename"])
+        if len(rows) < FILE_PAGE_SIZE:
+            return sorted(paths)
+    raise CollectionError(f"pull request #{number} reached the changed-file limit")
+
+
+def collect(target, aws=None, gh=None, config=None):
+    config = environment.load() if config is None else config
+    deployment = config["deployment"]
+    pipeline = next((row for row in deployment["pipelines"] if row["name"] == target), None)
+    if pipeline is None:
+        raise CollectionError(f"pipeline {target} is absent from deployment configuration")
+    region = pipeline["region"]
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    gh = Gh() if gh is None else gh
+    repository = deployment["repository"]
+    branch = deployment["branch"] or default_branch(gh, repository)
+    window = day_for(os.environ["RSC_DATE"])
+
+    latest, successful = recent_deployment(aws, target, region)
+    revision = successful["sha"] if successful else None
+    path_filters = push_path_filters(aws, target, region, branch)
+    changes, partial = read_merged_pull_requests(gh, repository, branch, parse_time(window["start"]),
+                                                 parse_time(window["end"]))
+    if partial:
+        raise CollectionError(partial[0])
+
+    merges = []
+    for change in changes:
+        files = changed_files(gh, repository, change["number"])
+        merges.append({**change, "files": files, "matches_trigger": matches_push(files, path_filters)})
+
+    contains = Containment(gh, repository)
+    if revision:
+        contains.prefetch((merge["sha"], revision) for merge in merges if merge["matches_trigger"])
+    for merge in merges:
+        merge["contained"] = contains(merge["sha"], revision) if revision and merge["matches_trigger"] else None
+
+    return envelope(target, region=region, latest=latest, successful=successful, merges=merges,
+                    expected={"lag_minutes": config["thresholds"]["deployment-lag-minutes"]})
 
 
 if __name__ == "__main__":

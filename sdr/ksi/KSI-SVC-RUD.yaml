@@ -1,0 +1,19 @@
+id: KSI-SVC-RUD
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks look for resources that remain after a hosted cluster is absent from the live inventory.
+  Backup and retention evidence compares observed storage settings and recovery points with the
+  declared minimums.
+automation: >-
+  Each daily run retrieves tagged AWS resource inventories, live namespace observations, cloud
+  backup settings and scoped recovery objectives.
+validation: >-
+  Tests exercise completeness of cluster identity joins and approved retention objectives.
+  Integration verification uses owning-resource tags and reviewed register records for the assessed
+  accounts.
+gaps:
+- Residue detection covers visible, attributable resources only.
+- Removal requests, immutable deletion correlation, elapsed teardown time and completion of data
+  deletion require separate evidence.
+- Maximum retention needs separate evidence.

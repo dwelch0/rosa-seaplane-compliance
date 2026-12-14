@@ -1,0 +1,18 @@
+id: KSI-IAM-ELP
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review identity policy assessments, unused-access findings, administrator-equivalent grants
+  and role trust. A scoped inventory also compares potential audit-log readers with approvals for
+  the identity and log group.
+automation: >-
+  Each daily run reads Security Hub, IAM Access Analyzer, IAM and CloudWatch Logs, and compares
+  relevant observations with scoped privileged-access records.
+validation: >-
+  Tests exercise inherited grants, explicit access boundaries, resource-specific log permissions and
+  exact approvals. Integration verification inventories the relevant policies and log resources for
+  the declared scope.
+gaps:
+- Analyzer deployment and effective permissions need separate evidence.
+- Conditional grants, organization controls, cross-account policies, platform application grants and
+  live Kubernetes RBAC need separate evidence.

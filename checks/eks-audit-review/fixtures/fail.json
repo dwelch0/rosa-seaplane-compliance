@@ -1,0 +1,41 @@
+{
+  "check": "eks-audit-review",
+  "target": "example",
+  "collected_at": "2026-01-03T03:00:00Z",
+  "covers_date": "2026-01-02",
+  "cluster": {
+    "name": "example",
+    "account": "test-ops",
+    "region": "us-west-1"
+  },
+  "coverage": {
+    "hours": []
+  },
+  "groups": [
+    {
+      "actor": "kubernetes:system:anonymous",
+      "impersonated_user": "",
+      "node_authenticated": false,
+      "category": "anonymous",
+      "count": 1,
+      "first": "2026-01-02T00:00:00Z",
+      "last": "2026-01-02T00:00:00Z"
+    }
+  ],
+  "samples": [],
+  "expected": {
+    "automation": [],
+    "exceptions": [],
+    "provenance": {
+      "cluster-automation": {
+        "local": true,
+        "file": "cluster-automation.yaml"
+      },
+      "exceptions": {
+        "local": true,
+        "file": "exceptions.yaml"
+      }
+    }
+  },
+  "incomplete": []
+}

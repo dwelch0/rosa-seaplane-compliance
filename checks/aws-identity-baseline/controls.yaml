@@ -1,0 +1,27 @@
+- id: IAM.1
+  scope: resource
+  measures: Customer-managed policy defaults avoid allowing every action on every resource.
+- id: IAM.2
+  scope: resource
+  measures: IAM users have no directly attached policies.
+- id: IAM.4
+  scope: account
+  measures: The root user has no access key.
+- id: IAM.5
+  scope: resource
+  measures: IAM users with console passwords have MFA enabled.
+- id: IAM.6
+  scope: account
+  measures: The root user has hardware MFA enabled.
+- id: IAM.8
+  scope: resource
+  measures: IAM users have no console password or active access key unused in the last 90 days.
+- id: IAM.21
+  scope: resource
+  measures: Customer-managed identity policies avoid service-wide wildcard grants.
+- id: KMS.1
+  scope: resource
+  measures: Customer-managed policy defaults avoid allowing KMS decryption or reencryption from every key.
+- id: KMS.2
+  scope: resource
+  measures: Inline IAM policies avoid allowing KMS decryption or reencryption from every key.

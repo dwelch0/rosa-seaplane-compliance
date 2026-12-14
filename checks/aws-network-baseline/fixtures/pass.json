@@ -1,0 +1,14 @@
+{
+  "check": "aws-network-baseline",
+  "target": "example",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "regions": [{
+    "region": "us-west-2",
+    "controls": [{
+      "id": "EC2.2", "scope": "resource", "enabled": true,
+      "title": "Default security group", "severity": "HIGH",
+      "findings": [{"resource": "arn:aws:ec2:us-west-2:example:security-group/example-resource", "status": "PASSED", "updated_at": "2026-01-02T03:04:00.110Z"}]
+    }]
+  }],
+  "expected": {"exceptions": [], "provenance": {"local": true, "file": "exceptions.yaml"}}
+}

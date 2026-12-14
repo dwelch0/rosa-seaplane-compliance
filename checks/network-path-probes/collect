@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Read daily network-path probe samples from the metrics gateway."""
+
+import hashlib
+import json
+import os
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.kube_metrics import cluster_metrics
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import configured_window, parse_time
+from tool import environment
+
+
+LABELS = ("path", "source_namespace", "expected", "destination_sha256", "control_path")
+
+
+def identity(labels):
+    return tuple(labels.get(label, "") for label in LABELS)
+
+
+def grouped_samples(result, start, end):
+    samples = defaultdict(dict)
+    for row in result:
+        labels = row["metric"]
+        destination = labels.get("destination", "")
+        fingerprint = hashlib.sha256(destination.encode()).hexdigest() if destination else ""
+        signature = identity({**labels, "destination_sha256": fingerprint})
+        for moment, value in row["values"]:
+            if not start <= moment < end:
+                continue
+            if value not in ("0", "1"):
+                raise CollectionError("probe_success has a nonbinary sample")
+            current = samples[signature].setdefault(moment, int(value))
+            if current != int(value):
+                raise CollectionError("conflicting samples for the same probe path and time")
+    return samples
+
+
+def observations(expected, samples, start, end):
+    known = {identity(path): path for path in expected}
+    successes = defaultdict(set)
+    for signature in known.keys() & samples.keys():
+        for moment, value in samples[signature].items():
+            if value == 1:
+                successes[(signature[3], int(moment) // 60)].add(signature[0])
+
+    paths = []
+    for signature in sorted(known):
+        path, _, expectation, destination, control_path = signature
+        observed = samples.get(signature, {})
+        moments = [start, *sorted(observed), end]
+        failures = [moment for moment, value in observed.items() if value == 0]
+        peers = [successes.get((destination, int(moment) // 60), set()) for moment in failures]
+        paths.append({
+            "path": path,
+            "samples": len(observed),
+            "successes": sum(observed.values()),
+            "max_gap_seconds": max(b - a for a, b in zip(moments, moments[1:])),
+            "failures_with_live_peer": sum(bool(ids - {path}) for ids in peers),
+            "failures_with_live_control": sum(control_path in ids for ids in peers) if expectation == "deny" else 0,
+        })
+    unmatched = sorted({signature[0] or "(unlabelled)" for signature in samples.keys() - known.keys()})
+    return paths, unmatched
+
+
+def collect(target, client=None, config=None):
+    config = environment.load() if config is None else config
+    expected = config["network-probe-paths"].get(target, [])
+    window = configured_window(os.environ["RSC_DATE"])
+    start, end = (parse_time(window[key]).timestamp() for key in ("start", "end"))
+    metrics = cluster_metrics(config, target) if client is None else client
+    expression = "probe_success{cluster=" + json.dumps(target) + "}[1d]"
+    samples = grouped_samples(metrics.instant(expression, end), start, end)
+    paths, unmatched = observations(expected, samples, start, end)
+    return envelope(target, paths=paths, unmatched_series=unmatched,
+                    expected={"paths": expected, "max_gap_seconds": config["thresholds"]["network-probe-max-gap-seconds"]})
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

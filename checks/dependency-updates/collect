@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Collect dependency updater configuration and the age of open update proposals."""
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.github import dependency_updates, github
+from collectors.github.commits import Gh, branch_sha
+from collectors.runtime import envelope, run
+from tool import environment
+
+
+def collect(target, gh=None, now=None, config=None):
+    gh = gh if gh is not None else Gh()
+    now = datetime.now(timezone.utc) if now is None else now
+    config = environment.load() if config is None else config
+    bots = sorted({name.casefold().removesuffix("[bot]") for name in config["github"]["dependency-bots"]})
+    branch = github.assessed_branch(gh, target)
+    revision = branch_sha(gh, target, branch)
+    files = dependency_updates.repository_files(gh, target, revision)
+    expected = {"updater_bots": bots, "max_weekdays": config["thresholds"]["dependency-pr-max-weekdays"]}
+    return envelope(target, branch=branch, revision=revision,
+                    manifests=dependency_updates.manifest_inventory(gh, target, files),
+                    configured_updaters=dependency_updates.configured_updaters(gh, target, revision, files),
+                    open_updates=dependency_updates.open_updates(gh, target, branch, bots, now), expected=expected)
+
+
+if __name__ == "__main__":
+    run(collect)

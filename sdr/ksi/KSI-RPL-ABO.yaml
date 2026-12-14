@@ -1,0 +1,20 @@
+id: KSI-RPL-ABO
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review provider assessments of backup settings, deletion protection and recovery-point
+  encryption. The store retention check compares observed configuration and recovery-point evidence
+  with reviewed objectives.
+automation: >-
+  Each daily run reads Security Hub, DynamoDB continuous backup settings, RDS backups, S3 versioning
+  and lifecycle rules, and AWS Backup recovery points. The recovery objectives register provides
+  scoped expectations.
+validation: >-
+  Tests exercise disabled backups, unlisted stores, proposed and approved objectives, and short
+  retention or stale recovery evidence. Integration verification of objectives needs approved
+  records and observed backup settings.
+gaps:
+- Configured retention and restorable timestamps need a separate restore exercise to prove
+  restorability.
+- S3 freshness, certain backup recovery timestamps, off-account copies and backup job completion
+  need further evidence.

@@ -1,0 +1,17 @@
+id: KSI-SVC-ASM
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review key and certificate configuration, current secret versions, and whether an external
+  rotation record names the current version and remains within the issuer deadline.
+automation: >-
+  Each daily run reads Security Hub and current secrets metadata in enabled AWS regions. The
+  external rotation register supplies the source record for the version and rotation deadline.
+validation: >-
+  Tests cover missing and stale rotation records, version timing and protection configuration.
+  Integration verification can correlate the version metadata and reviewed record without collecting
+  secret payloads.
+gaps:
+- Successful execution requires a rotation event or validation record.
+- Imported key rotation, revoked or deleted material and repository secret scanning need separate
+  evidence.

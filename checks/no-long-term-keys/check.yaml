@@ -1,26 +1,36 @@
 id: no-long-term-keys
-title: Active long-term AWS access keys
+title: Standing passwords and access keys
 kind: state
 targets: accounts
 frequency: daily
 requirements:
 - id: KSI-IAM-SNU
-  why: Identifies standing AWS credentials that could be replaced with short-lived access.
-description: The IAM credential report lists key slots for the root user and each IAM user. An active access
-  key on any listed principal is a finding.
+  why: Identifies active standing credentials that could be replaced with short-lived access.
+- id: KSI-IAM-APM
+  why: Detects console passwords on root and IAM users as evidence for passwordless sign-in.
+description: Identifies active access keys, root access keys and console passwords using the IAM
+  credential report and account summary.
 limits:
-- The inventory reflects the report’s generation time. Keys created and deleted between reports can be missed.
-- Coverage includes root and IAM user access keys in the selected AWS accounts. Roles, federated identities,
-  console passwords, MFA, SSH and service-specific credentials are outside scope.
-- GitHub tokens, Kubernetes service accounts and other non-AWS credentials require separate evidence.
+- The report reflects its generation time. The account summary reflects the time it was read.
+  Credentials created and deleted between observations can be missed.
+- Coverage includes root and IAM users. Roles, federated identities, MFA, SSH and service-specific
+  credentials require separate evidence.
+- An unexpired access-key exception for an exact IAM user name suppresses that user's active key
+  finding. Root keys and console passwords have no exceptions.
 rules:
-  credentials.inventory-incomplete:
-    kind: incomplete
-    title: The credential inventory was incomplete
-    fix: Re-run the collection; the credential report did not complete or could not be read for this account.
-  credentials.long-term-active:
+  credentials.access-key-active:
     kind: violation
-    title: An account principal holds an active long-term credential
-    fix: Replace the long-term access key with short-lived credentials (a role assumed with temporary
-      credentials, or workload identity federation) and delete the key. Until it is removed this stays
-      a finding.
+    title: An account principal holds an active access key
+    fix: Remove the access key and use scoped temporary credentials or workload identity federation.
+  credentials.console-password:
+    kind: violation
+    title: An account principal has a console password
+    fix: Move users to federated sign-in and manage member-account root access centrally.
+  credentials.root-key:
+    kind: violation
+    title: A root access key exists
+    fix: Delete the root access key and use scoped temporary credentials.
+  credentials.report-stale:
+    kind: incomplete
+    title: The credential report is older than 24 hours
+    fix: Generate a fresh credential report and rerun the check.

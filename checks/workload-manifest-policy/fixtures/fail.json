@@ -1,0 +1,41 @@
+{
+  "check": "workload-manifest-policy",
+  "target": "example/project",
+  "collected_at": "2026-01-02T00:00:00Z",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "discovery": [{"root": "charts/*", "charts": ["example"]}],
+  "renders": [{"chart": "example", "reference": "example", "ui": null, "ui_count": 0}],
+  "skipped_test_hooks": 0,
+  "roles": [],
+  "dashboard_ui": [],
+  "delivery_ui": [],
+  "expected": {
+    "exceptions": [],
+    "provenance": {
+      "local": true,
+      "file": "exceptions.yaml"
+    }
+  },
+  "workloads": [
+    {
+      "chart": "example",
+      "subject": "DaemonSet/example/worker",
+      "host_namespaces": {
+        "network": true,
+        "pid": false,
+        "ipc": false
+      },
+      "host_paths": [],
+      "run_as_non_root": true,
+      "containers": [
+        {
+          "name": "worker",
+          "privileged": false,
+          "allow_privilege_escalation": false,
+          "run_as_non_root": null,
+          "capabilities_added": []
+        }
+      ]
+    }
+  ]
+}

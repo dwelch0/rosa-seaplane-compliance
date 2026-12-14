@@ -1,0 +1,43 @@
+{
+  "check": "network-path-probes",
+  "target": "example",
+  "collected_at": "2026-10-02T03:00:00Z",
+  "covers_date": "2026-10-01",
+  "expected": {
+    "paths": [
+      {
+        "path": "allowed",
+        "source_namespace": "app",
+        "expected": "allow",
+        "destination_sha256": "15e49814b2a81b21d56fefffc1c21a7c6088244815e6b27e9378f3486601b624"
+      },
+      {
+        "path": "denied",
+        "source_namespace": "guest",
+        "expected": "deny",
+        "destination_sha256": "15e49814b2a81b21d56fefffc1c21a7c6088244815e6b27e9378f3486601b624",
+        "control_path": "allowed"
+      }
+    ],
+    "max_gap_seconds": 120
+  },
+  "unmatched_series": [],
+  "paths": [
+    {
+      "path": "allowed",
+      "samples": 1440,
+      "successes": 1440,
+      "max_gap_seconds": 65,
+      "failures_with_live_peer": 0,
+      "failures_with_live_control": 0
+    },
+    {
+      "path": "denied",
+      "samples": 1440,
+      "successes": 1,
+      "max_gap_seconds": 65,
+      "failures_with_live_peer": 1439,
+      "failures_with_live_control": 1439
+    }
+  ]
+}

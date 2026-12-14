@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Read regional identity controls and active unused-access findings for one account."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.security_hub import active_findings, collect_controls
+from collectors.runtime import CollectionError, run
+
+
+UNUSED_ACCESS = {
+    "Unused Permission": "unused-permission",
+    "Unused IAM Role": "unused-role",
+    "Unused IAM User Password": "unused-user-password",
+    "Unused IAM User Access Key": "unused-user-access-key",
+}
+
+
+def unused_access_findings(aws, region):
+    observed = set()
+    out_of_scope = 0
+    for finding in active_findings(aws, region, "IAM Access Analyzer"):
+        types = {value.rsplit("/", 1)[-1] for value in finding["Types"]}
+        kinds = types & UNUSED_ACCESS.keys()
+        if not kinds:
+            out_of_scope += 1
+            continue
+        if not finding["Resources"]:
+            raise CollectionError(f"unusable IAM Access Analyzer unused-access finding in {region}")
+        for resource in finding["Resources"]:
+            observed.update((resource["Id"], UNUSED_ACCESS[kind]) for kind in kinds)
+    return {
+        "unused_access": [{"resource": resource, "kind": kind} for resource, kind in sorted(observed)],
+        "out_of_scope_access_findings": out_of_scope,
+    }
+
+
+def collect(target):
+    evidence = collect_controls(target, Path(__file__).with_name("controls.yaml"))
+    aws = Aws(os.environ["AWS_PROFILE"])
+    for region in evidence["regions"]:
+        region.update(unused_access_findings(aws, region["region"]))
+    return evidence
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

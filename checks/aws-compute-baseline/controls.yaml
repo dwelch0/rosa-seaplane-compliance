@@ -1,0 +1,30 @@
+- id: EC2.8
+  scope: resource
+  measures: EC2 instances require IMDSv2 tokens.
+- id: EC2.170
+  scope: resource
+  measures: EC2 launch templates require IMDSv2 tokens.
+- id: AutoScaling.3
+  scope: resource
+  measures: Auto Scaling launch configurations require IMDSv2 tokens.
+- id: ECS.3
+  scope: resource
+  measures: ECS task containers do not share the host process namespace.
+- id: ECS.4
+  scope: resource
+  measures: ECS task definitions do not configure privileged containers.
+- id: ECS.5
+  scope: resource
+  measures: ECS task containers use a read-only root filesystem.
+- id: ECS.20
+  scope: resource
+  measures: The latest active ECS task definition specifies a non-root user for every Linux container.
+- id: Lambda.2
+  scope: resource
+  measures: Lambda functions use supported runtimes.
+- id: EKS.2
+  scope: resource
+  measures: EKS clusters run Kubernetes versions in standard support.
+- id: EKS.9
+  scope: resource
+  measures: EKS node groups run Kubernetes versions in standard support.

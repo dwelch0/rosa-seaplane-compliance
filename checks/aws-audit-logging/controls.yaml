@@ -1,0 +1,33 @@
+- id: CloudTrail.1
+  scope: account
+  measures: A multi-region trail captures read and write management events.
+- id: CloudTrail.2
+  scope: resource
+  measures: The trail uses a customer-managed KMS key for server-side encryption.
+- id: CloudTrail.4
+  scope: resource
+  measures: CloudTrail log file validation is enabled.
+- id: CloudTrail.5
+  scope: resource
+  measures: The trail sends events to CloudWatch Logs.
+- id: CloudWatch.5
+  scope: account
+  measures: A metric filter and alarm with a subscribed SNS topic detect trail configuration changes.
+- id: EKS.8
+  scope: resource
+  measures: The cluster has Kubernetes audit logging enabled.
+- id: APIGateway.1
+  scope: resource
+  measures: REST and WebSocket API stages enable execution logging at ERROR or INFO by default.
+- id: APIGateway.9
+  scope: resource
+  measures: API Gateway v2 stages define access log settings.
+- id: ELB.5
+  scope: resource
+  measures: Application and Classic Load Balancers have access logging enabled.
+- id: CloudFront.5
+  scope: resource
+  measures: The distribution has server access logging enabled.
+- id: EC2.6
+  scope: resource
+  measures: The VPC has an active flow log for rejected traffic.

@@ -1,0 +1,17 @@
+id: KSI-SVC-ACM
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks compare running node configuration with the applied baseline, app health and sync with
+  configured thresholds, and successful management writes with reviewed actor and event approvals.
+automation: >-
+  Each daily run reads EC2, IAM and deployment receipts for running nodes, application telemetry and
+  CloudTrail management records for the completed UTC day.
+validation: >-
+  Tests exercise baseline mismatches, unhealthy or unsynchronized applications, and unreviewed
+  management changes. Integration verification compares the applied revision and monitored state
+  with scoped expectations.
+gaps:
+- Sampled app observations and an applied node image baseline cannot detect all configuration drift.
+- Untagged nodes, hardware and workload changes outside the selected inventory, and infrastructure
+  reconciliation need separate evidence.

@@ -1,0 +1,17 @@
+id: aws-best-practices
+title: AWS foundational security best practices
+description: Evaluates active failed Security Hub findings associated with the AWS Foundational Security Best Practices standard.
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-IBP
+  why: Shows unresolved deviations from provider security best practices for the configured severities.
+limits:
+- Covers declared AWS regions. Failed findings without an association to the standard are counted separately. The evidence includes a count of the standard's failed findings at each observed severity.
+- Evaluates findings at the declared severities. Other severities remain visible in the evidence. Control readiness and unavailable individual assessments are evaluated by the targeted control checks.
+rules:
+  best-practices.failed:
+    kind: violation
+    title: A foundational security best practice failed
+    fix: Review the failed control and affected resource in Security Hub.

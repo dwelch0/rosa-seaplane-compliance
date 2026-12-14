@@ -1,0 +1,44 @@
+id: eks-cluster-configuration
+title: EKS cluster access and provider insights
+kind: state
+targets: clusters
+frequency: daily
+requirements:
+- id: KSI-CNA-DFP
+  why: Verifies the cluster's authentication mode and checks cluster-wide administrative grants against approved principals.
+- id: KSI-CNA-IBP
+  why: Checks recent EKS provider insights for errors and warnings that persist beyond the configured review period.
+description: Reads the authentication mode, associated EKS access policies, and published
+  insights for each declared cluster.
+limits:
+- Administrator review covers EKS-managed policies granted at cluster scope. Kubernetes RBAC
+  assignments and authentication ConfigMap contents require separate evidence.
+- ConfigMap-only mode has no EKS access-entry inventory and is itself a violation.
+- EKS findings depend on the provider's refresh cycle. Empty and unassessed insights leave
+  insight coverage incomplete. Authentication, access and assessed insights remain evaluable.
+- Kubernetes release support and add-on compatibility require separate checks.
+rules:
+  eks-config.auth-mode:
+    kind: violation
+    title: The cluster authentication mode is not API-only
+    fix: Migrate required identities to EKS access entries and enable API-only authentication.
+  eks-config.cluster-admin-unapproved:
+    kind: violation
+    title: A cluster-wide administrator grant is unapproved
+    fix: Remove or narrow the grant, or record the approved cluster and principal.
+  eks-config.insight-error:
+    kind: violation
+    title: An EKS insight reports an error
+    fix: Investigate the reported condition and address its cause.
+  eks-config.insight-warning-overdue:
+    kind: violation
+    title: An EKS insight warning has persisted past its review period
+    fix: Investigate the warning and resolve the outstanding condition.
+  eks-config.insights-stale:
+    kind: incomplete
+    title: An EKS insight report is stale or has an invalid refresh time
+    fix: Verify the provider's update status and collect fresh insight evidence.
+  eks-config.insights-unassessed:
+    kind: incomplete
+    title: The provider has not assessed one or more EKS insights
+    fix: Check EKS insight availability and collect the assessed findings.

@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Read data-store inventories, recoverability facts and approved objective records."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import retention
+from collectors.aws.client import Aws
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import CollectionError, envelope, run
+from tool import environment
+
+
+def observed_region(aws, region, buckets):
+    databases, excluded_members = retention.rds(aws, region)
+    backup_stores, vaults = retention.backup(aws, region)
+    stores = [*retention.dynamodb(aws, region), *databases, *backup_stores,
+              *(retention.s3(aws, region, name) for name in buckets)]
+    if len({(row["kind"], row["store"]) for row in stores}) != len(stores):
+        raise CollectionError(f"duplicate data-store identity in {region}")
+    return {"region": region, "stores": sorted(stores, key=lambda row: (row["kind"], row["store"])),
+            "cluster_members": excluded_members, "backup_vaults": vaults}
+
+
+def objective(row):
+    return {"id": row["id"], "region": row["region"], "kind": row["kind"], "store": row["store"],
+            "status": row["status"], "rpo_minutes": row["rpo-minutes"],
+            "min_retention_days": row["min-retention-days"], "source_reference": row["source-reference"]}
+
+
+def collect(target, aws=None, gh=None, config=None):
+    config = environment.load() if config is None else config
+    if not config["regions"]:
+        raise CollectionError("no regions configured for data-store discovery")
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    gh = Gh() if gh is None else gh
+    baseline = read_register(gh, config["records"], "recovery-objectives", environment=config["name"], account=target)
+    buckets = list(retention.bucket_regions(aws, config["regions"][0]))
+    regions = [observed_region(aws, region, [name for name, location in buckets if region == location])
+               for region in config["regions"]]
+    return envelope(target, regions=regions,
+                    buckets_outside_regions=sum(location not in config["regions"] for _, location in buckets),
+                    expected={"objectives": [objective(row) for row in baseline["entries"]],
+                              "provenance": baseline["provenance"]})
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

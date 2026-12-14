@@ -1,0 +1,48 @@
+{
+  "check": "data-store-retention",
+  "target": "regional",
+  "collected_at": "2026-10-01T04:30:00Z",
+  "buckets_outside_regions": 0,
+  "regions": [
+    {
+      "region": "eu-west-1",
+      "backup_vaults": 0,
+      "cluster_members": 0,
+      "stores": [
+        {
+          "kind": "dynamodb",
+          "store": "example-table",
+          "mode": "enabled",
+          "retention_days": [
+            5
+          ],
+          "earliest_recoverable_at": "2026-09-17T04:28:00Z",
+          "latest_recoverable_at": "2026-10-01T04:28:00Z",
+          "unknown_retention_count": 0,
+          "no_expiry_count": 0,
+          "source_states": {
+            "ENABLED": 1
+          }
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "objectives": [
+      {
+        "id": "example-objective",
+        "region": "eu-west-1",
+        "kind": "dynamodb",
+        "store": "example-table",
+        "status": "approved",
+        "rpo_minutes": 2,
+        "min_retention_days": 14,
+        "source_reference": "https://example.test/recovery"
+      }
+    ],
+    "provenance": {
+      "local": true,
+      "file": "recovery-objectives.yaml"
+    }
+  }
+}

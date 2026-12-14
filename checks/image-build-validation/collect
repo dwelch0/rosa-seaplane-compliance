@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Read changed image pins and build history on their exact source revisions."""
+import os
+import re
+import sys
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import quote
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.github import deployment_reviews, github
+from collectors.github.commits import Gh, GhError
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for, utc_iso
+from tool import environment
+
+KONFLUX_TAG = re.compile(r"([0-9a-f]{40})(?:@sha256:[0-9a-f]{64})?")
+
+
+def pin_value(document, key):
+    try:
+        value = document
+        for part in key.split("."):
+            value = value[part]
+        if value is not None and not re.fullmatch(r"\S+", value):
+            raise CollectionError(f"Image pin {key} must be a non-empty image tag or digest")
+    except KeyError:
+        return None
+    except TypeError as error:
+        raise CollectionError(f"Image pin {key} is not a string or has a non-mapping parent") from error
+    return value
+
+
+def build_runs(gh, repo, revision):
+    path = f"repos/{repo}/commits/{revision}/check-runs"
+    runs, incomplete, seen = [], [], set()
+    try:
+        for row in github.pages(gh, path, {"filter": "all"}, rows_key="check_runs"):
+            if row["head_sha"] != revision or row["id"] in seen:
+                raise CollectionError(f"Build history returned inconsistent check-run identifiers for {repo}")
+            seen.add(row["id"])
+            started, completed = row.get("created_at") or row["started_at"], row["completed_at"]
+            runs.append({"id": row["id"], "name": row["name"], "producer": (row["app"] or {}).get("slug"),
+                         "started_at": utc_iso(started) if started else None,
+                         "completed_at": utc_iso(completed) if completed else None, "result": row["conclusion"]})
+    except github.HistoryLimit:
+        incomplete.append(f"Build history for {repo}@{revision} exceeded the page limit")
+    except GhError as error:
+        if "HTTP 404" not in str(error):
+            raise
+        incomplete.append(f"Source revision {repo}@{revision} is unavailable")
+    return {"repository": repo, "revision": revision, "complete": not incomplete, "runs": runs}, incomplete
+
+
+def collect(target, gh=None, config=None):
+    gh = Gh() if gh is None else gh
+    config = environment.load() if config is None else config
+    if not config["image-pins"]:
+        raise CollectionError("No image pin sources are declared")
+    expected = [{"path": p["path"], "key": p["key"], "repository": p["source-repository"],
+                 "build_context": p["build-context"], "contract_context": p["contract-context"],
+                 "build_app": p["build-app"]} for p in config["image-pins"]]
+    branch = github.assessed_branch(gh, target)
+    window = day_for(os.environ["RSC_DATE"])
+    pulls, incomplete = deployment_reviews.merged_pulls(gh, target, branch, window)
+    observations, histories = [], {}
+
+    @lru_cache(maxsize=40)
+    def document(path, revision):
+        text = github.content_text(gh, f"repos/{target}/contents/{quote(path)}?ref={revision}")
+        try:
+            return {} if text is None else (yaml.safe_load(text) or {})
+        except yaml.YAMLError as error:
+            raise CollectionError(f"Image pin file {path} could not be parsed") from error
+
+    for pull in pulls:
+        number = pull["number"]
+        files, reasons = deployment_reviews.changed_files(gh, target, number, pull["changedFiles"])
+        incomplete.extend(reasons)
+        paths = deployment_reviews.affected_paths(files)
+        merge, parent = deployment_reviews.parent_revision(gh, target, pull)
+        if parent is None:
+            if any(pin["path"] in paths for pin in expected) or reasons:
+                incomplete.append(f"PR #{number} has no unambiguous premerge revision")
+            continue
+        pins = []
+        for pin in expected:
+            path, key, repo = pin["path"], pin["key"], pin["repository"]
+            before, after = (pin_value(document(path, ref), key) for ref in (parent, merge))
+            if before == after and path not in paths:
+                continue
+            match = KONFLUX_TAG.fullmatch(after or "") if before != after else None
+            source = match[1] if match else None
+            pins.append({"path": path, "key": key, "before": before, "after": after, "revision": source})
+            if source and (repo, source) not in histories:
+                histories[repo, source], reasons = build_runs(gh, repo, source)
+                incomplete.extend(reasons)
+        if pins:
+            observations.append({"number": number, "revision": merge, "parent": parent,
+                                 "merged_at": utc_iso(pull["mergedAt"]), "pins": pins})
+    return envelope(target, branch=branch, merged_pull_count=len(pulls), pull_requests=observations,
+                    build_history=list(histories.values()), expected={"pins": expected}, incomplete=incomplete)
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

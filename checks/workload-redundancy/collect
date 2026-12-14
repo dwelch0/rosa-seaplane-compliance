@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Read application replica, disruption budget and node zone observations."""
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.kube_metrics import Snapshot, cluster_metrics
+from collectors.runtime import envelope, run
+from tool import environment
+
+HOSTED_NAMESPACE = re.compile(r"cluster-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:-[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)?")
+NODE_INSTANCE = re.compile(r"aws:///[^/]+/(i-[0-9a-f]+)")
+WORKLOADS = (
+    ("Deployment", "deployment", "spec_replicas", "status_replicas_available"),
+    ("StatefulSet", "statefulset", "replicas", "status_replicas_available"),
+)
+PDB = "poddisruptionbudget"
+
+
+def gauge(snapshot, metric, resource, excluded, incomplete):
+    values = {}
+    for row in snapshot.rows("kube_" + metric, incomplete):
+        labels = row["metric"]
+        key = (labels["namespace"], labels[resource])
+        if HOSTED_NAMESPACE.fullmatch(key[0]):
+            excluded.add((resource, *key))
+            continue
+        values.setdefault(key, set()).add(int(row["value"][1]))
+    return values
+
+
+def compare(snapshot, resource, desired, current, excluded, incomplete):
+    desired = gauge(snapshot, f"{resource}_{desired}", resource, excluded, incomplete)
+    current = gauge(snapshot, f"{resource}_{current}", resource, excluded, incomplete)
+    rows = []
+    for namespace, name in sorted(desired.keys() | current.keys()):
+        key = (namespace, name)
+        left, right = desired.get(key, set()), current.get(key, set())
+        if len(left) != 1 or len(right) != 1:
+            incomplete.append(f"{resource}/{namespace}/{name} is missing one consistent replica or disruption-budget comparison")
+        rows.append({"namespace": namespace, "name": name, "desired": left.pop() if len(left) == 1 else None,
+                     "current": right.pop() if len(right) == 1 else None})
+    return rows
+
+
+def instance_zones(aws, region, ids):
+    zones = {}
+    for start in range(0, len(ids), 100):
+        reservations = aws.list("ec2", "describe-instances", "Reservations", "--instance-ids", *ids[start:start + 100],
+                                region=region)
+        zones.update({instance["InstanceId"]: instance["Placement"]["AvailabilityZone"]
+                      for reservation in reservations for instance in reservation["Instances"]})
+    return zones
+
+
+def node_locations(snapshot, aws, region, incomplete):
+    nodes, providers, labels = set(), {}, {}
+    inventory_gaps = []
+    for row in snapshot.rows("kube_node_info", inventory_gaps):
+        label = row["metric"]
+        node = label["node"]
+        nodes.add(node)
+        if provider := NODE_INSTANCE.fullmatch(label.get("provider_id", "")):
+            providers.setdefault(node, set()).add(provider[1])
+    for row in snapshot.rows("kube_node_labels", incomplete):
+        label = row["metric"]
+        if zone := label.get("label_topology_kubernetes_io_zone") or label.get("label_failure_domain_beta_kubernetes_io_zone"):
+            labels.setdefault(label["node"], set()).add(zone)
+
+    missing = {node: next(iter(providers[node])) for node in nodes
+               if len(labels.get(node, ())) != 1 and len(providers.get(node, ())) == 1}
+    cloud_zones = instance_zones(aws, region, sorted(set(missing.values())))
+    observed = {node: next(iter(zones)) for node, zones in labels.items() if len(zones) == 1}
+    observed.update({node: cloud_zones.get(instance) for node, instance in missing.items()})
+    if not nodes or any(not observed.get(node) for node in nodes):
+        incomplete.append("could not establish a zone for every discovered node")
+    incomplete.extend(inventory_gaps)
+    return {"series_complete": not inventory_gaps,
+            "nodes": [{"name": node, "zone": observed.get(node) or None} for node in sorted(nodes)]}
+
+
+def collect(target, aws=None, gh=None, client=None, config=None):
+    config = environment.load() if config is None else config
+    region, account = os.environ["RSC_REGION"], os.environ["RSC_ACCOUNT"]
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    snapshot = Snapshot(cluster_metrics(config, target) if client is None else client, target)
+    register = read_register(Gh() if gh is None else gh, config["records"], "exceptions",
+                             environment=config["name"], account=account, region=region)
+    exceptions = [{key: entry[key] for key in ("id", "subject", "expires")}
+                  for entry in register["entries"] if entry["kind"] == "workload-redundancy"]
+
+    excluded, incomplete = set(), []
+    workloads = [
+        {"kind": kind, **row}
+        for kind, resource, desired, available in WORKLOADS
+        for row in compare(snapshot, resource, desired, available, excluded, incomplete)
+    ]
+    if not workloads:
+        incomplete.append("no comparable platform Deployment or StatefulSet observations")
+    budgets = compare(snapshot, PDB, "status_desired_healthy", "status_current_healthy", excluded, incomplete)
+    topology = node_locations(snapshot, aws, region, incomplete)
+    return envelope(target, workloads=workloads, budgets=budgets, topology=topology,
+                    excluded_hosted_objects=len(excluded), incomplete=incomplete,
+                    expected={"exceptions": exceptions, "provenance": register["provenance"]})
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

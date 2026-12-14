@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Approved cloud automation identities",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Logical name. Omit for all accounts."
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$",
+            "description": "Omit for all regions."
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "actor", "class", "status", "source-reference", "allowed-sensitive-events"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "actor": {
+          "type": "string",
+          "pattern": "^(iam:(role|user)/[A-Za-z0-9+=,.@_-]+|aws-service:[a-z0-9.-]+)$",
+          "description": "Exact normalized identity in the scoped account."
+        },
+        "class": {"enum": ["automation", "deployment", "service", "operator-tool"]},
+        "status": {"enum": ["proposed", "approved"]},
+        "source-reference": {"type": "string", "format": "uri", "pattern": "^https://[^\\s]+$"},
+        "starts": {"type": "string", "format": "date"},
+        "expires": {"type": "string", "format": "date"},
+        "allowed-sensitive-events": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z0-9.-]+:[A-Za-z][A-Za-z0-9]*$"},
+          "uniqueItems": true,
+          "description": "Exact event source and name joined by a colon."
+        }
+      }
+    }
+  }
+}

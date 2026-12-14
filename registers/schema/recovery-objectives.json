@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Proposed and reviewed recovery objectives",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Logical name. Omit for all accounts."
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$",
+            "description": "Omit for all regions."
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "store", "rpo-minutes", "min-retention-days", "status", "source-reference"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "kind": {"enum": ["dynamodb", "rds", "s3", "aws-backup"]},
+        "store": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/+=,-]+$",
+          "description": "Exact data-store identifier in the scoped account and region."
+        },
+        "rpo-minutes": {"type": "integer", "minimum": 0},
+        "min-retention-days": {"type": "integer", "minimum": 1},
+        "status": {"enum": ["proposed", "approved"]},
+        "source-reference": {"type": "string", "format": "uri", "pattern": "^https://[^\\s]+$"}
+      }
+    }
+  }
+}

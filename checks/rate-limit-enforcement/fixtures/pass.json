@@ -1,0 +1,15 @@
+{
+  "check": "rate-limit-enforcement",
+  "target": "example",
+  "collected_at": "2026-01-03T00:00:00Z",
+  "covers_date": "2026-01-02",
+  "observations": [{
+    "expected": {"rules": ["example-alert"], "alert": "example-alert", "evaluation_samples": 1440},
+    "rules": [{"name": "example-alert", "health": "ok", "last_error": ""}],
+    "alert_peak": null,
+    "evaluation": {"interval_seconds": 60, "age_samples": 1440, "failure_samples": 1440,
+                   "oldest_seconds": 14, "newest_seconds": 2, "highest_failure_delta": 0},
+    "running_pods": ["api-one"],
+    "enabled": [{"pod": "api-one", "value": 1}]
+  }]
+}

@@ -1,0 +1,58 @@
+id: eks-audit-review
+title: Kubernetes API activity review
+kind: event
+targets: clusters
+frequency: daily
+requirements:
+- id: KSI-CMT-LMC
+  why: Reviews successful Kubernetes changes and interactive requests recorded in each cluster's daily audit log.
+- id: KSI-CMT-RMV
+  why: Flags Kubernetes writes outside declared automation and approved exceptions as evidence of changes outside redeployment.
+- id: KSI-MLA-RVL
+  why: Automates the daily review of Kubernetes audit events and checks for hourly gaps.
+- id: KSI-IAM-SNU
+  why: Flags audit events carrying legacy service-account token annotations.
+description: Groups successful Kubernetes audit activity by identity and operation over the UTC day.
+  Checks hourly coverage, declared automation, and exceptions.
+limits:
+- Hourly coverage identifies silent hours in each declared cluster's configured audit log group.
+  Requests missing within a populated hour require separate evidence.
+- Reviews completed requests with successful responses. Dry runs, token reviews, and authorization reviews
+  are excluded. Anonymous requests to the declared health and discovery paths are excluded from that category.
+- Samples are limited to 50 events and illustrate interactive, anonymous, or legacy-token activity.
+  When a query reaches the row cap, other evidence is kept and coverage is incomplete.
+- Operator-tool writes are tracked by identity class. Approval of individual operator-tool actions
+  needs a separate check of that tool's own records.
+- Observed impersonation is recorded with evaluated activity. Approval of impersonation itself
+  requires separate evidence.
+- Exceptions apply only to the named rule and actor. Interactive access requires an exact actor.
+- Workload manifest review covers host namespaces. Admission enforcement requires a separate check.
+rules:
+  eks-audit.coverage-gap:
+    kind: incomplete
+    title: The UTC day lacks audit events in one or more hours
+    fix: Check EKS audit logging and delivery and account for each missing hour.
+  eks-audit.anonymous:
+    kind: violation
+    title: A successful anonymous request reached a non-health endpoint
+    fix: Verify anonymous access is limited to the intended health and discovery endpoints.
+  eks-audit.legacy-token:
+    kind: violation
+    title: A request used a legacy service-account token
+    fix: Migrate the service account to short-lived projected tokens.
+  eks-audit.interactive:
+    kind: violation
+    title: Interactive access lacked an active exception
+    fix: Review the request and record the reason and expiry for approved access.
+  eks-audit.unreviewed-writer:
+    kind: violation
+    title: A writer matched no declared automation or exception
+    fix: Review the activity and route recurring changes through approved automation.
+  eks-audit.rbac-change:
+    kind: violation
+    title: Automation changed RBAC without that permission
+    fix: Review the change and restrict RBAC changes to designated identities.
+  eks-audit.incomplete:
+    kind: incomplete
+    title: A query reached its result cap
+    fix: Investigate unusually high activity and collect enough evidence to review the UTC day.

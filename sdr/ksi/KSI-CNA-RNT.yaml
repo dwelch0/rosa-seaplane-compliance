@@ -1,0 +1,18 @@
+id: KSI-CNA-RNT
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review configured public entry-point protections and network rules. They flag unrestricted
+  security-group egress and compare recorded TCP probe results with declared allowed and denied
+  paths.
+automation: >-
+  Each daily run reads Security Hub and the relevant endpoint and security-group APIs. The probe
+  check reads raw telemetry for the completed UTC day and matches it to a reviewed path inventory.
+validation: >-
+  Tests exercise prefix-list and egress decisions and probe freshness, allowed controls, and
+  unexpected connectivity. Integration verification of the probe check depends on deployed probes
+  and a reviewed path matrix.
+gaps:
+- Cloud settings and the selected TCP probes cover specific routes.
+- Endpoint policies, workload identities, hosted network paths and application-layer authorization
+  need separate evidence.

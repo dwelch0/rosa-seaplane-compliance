@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Time-limited compliance exceptions",
+  "x-expiration-limit-days": 180,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Logical name. Omit for all accounts."
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$",
+            "description": "Omit for all regions."
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "subject", "reason", "ticket", "expires"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "kind": {
+          "enum": [
+            "security-control", "egress", "cluster-activity", "workload-policy", "entry-point", "iam-trust",
+            "workload-redundancy", "leftover", "running-image", "node-image", "access-key"
+          ]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Glob matched against the subject of the rule. For security-control use <control ID>:<resource ARN>. For egress use the security group ID. For cluster-activity use the normalized actor. For workload-policy use <rule ID>:<kind>/<namespace>/<name>. For entry-point use <type>:<name>. For iam-trust use an exact IAM role name. For workload-redundancy use <kind>/<namespace>/<name>. For leftover use the resource identifier. For running-image use the complete image reference. For node-image use the AMI ID. For access-key use an exact IAM user name."
+        },
+        "reason": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "ticket": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "expires": {"type": "string", "format": "date"},
+        "starts": {"type": "string", "format": "date"}
+      },
+      "if": {"properties": {"kind": {"enum": ["iam-trust", "access-key"]}}},
+      "then": {"properties": {"subject": {"pattern": "^[A-Za-z0-9_+=,.@-]{1,64}$"}}}
+    }
+  }
+}

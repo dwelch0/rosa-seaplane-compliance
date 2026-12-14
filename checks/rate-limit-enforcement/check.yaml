@@ -1,0 +1,34 @@
+id: rate-limit-enforcement
+title: Rate-limit rule health and enablement
+kind: event
+targets: gateways
+gateway-scope: rate-limit
+account-from: rate-limit
+frequency: daily
+requirements:
+- id: KSI-CNA-RVP
+  why: Reviews fail-open alerts and rate-limit enablement across observed running API pods.
+description: Checks current rate-limit alert rules and the completed UTC day for fail-open
+  alerts and limiter enablement on running pods.
+limits:
+- The environment declares the metrics account and service scope. Rule health is current at collection time.
+- The check reviews the lowest reported enablement value for each pod observed Running during the UTC day. A missing pod series leaves the assessment incomplete. Within-day scrape gaps require separate evidence.
+- A day with no firing samples is quiet only when each minute has evidence of a recent ruler evaluation and the overlapping failure windows report zero failures. Freshness uses the selected group's current interval. Incomplete ruler history leaves alert coverage incomplete even when recorded firing already establishes a violation.
+- Prometheus telemetry corroborates other evidence. Monitoring does not independently attribute metrics to their writers or actively probe the endpoint.
+rules:
+  rate-limit.rule-unhealthy:
+    kind: violation
+    title: A declared rule is absent or unhealthy
+    fix: Restore the named rule and verify that it evaluates successfully.
+  rate-limit.fail-open-fired:
+    kind: violation
+    title: The fail-open alert fired during the UTC day
+    fix: Investigate rate-limiter dependencies and confirm recovery.
+  rate-limit.disabled:
+    kind: violation
+    title: A running pod reported a disabled limiter
+    fix: Enable rate limiting for the affected deployment and verify applied pod settings.
+  rate-limit.no-telemetry:
+    kind: incomplete
+    title: Alert or pod coverage is incomplete
+    fix: Verify alert history, running-pod inventory and the per-pod enablement gauge.

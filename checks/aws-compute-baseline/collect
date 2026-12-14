@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Collect Security Hub compute baseline control results for one account."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.security_hub import collect_controls
+from collectors.runtime import run
+
+
+def collect(target):
+    return collect_controls(target, Path(__file__).with_name("controls.yaml"))
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

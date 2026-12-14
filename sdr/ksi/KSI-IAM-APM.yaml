@@ -1,0 +1,17 @@
+id: KSI-IAM-APM
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks identify standing AWS console credentials and verify that publicly reachable application
+  routes use approved federation providers or authenticated listener actions.
+automation: >-
+  Each daily run reads the IAM credential and account inventories, AWS federation provider metadata,
+  and application load balancer rules. Reviewed records define the accepted issuers and
+  authentication settings.
+validation: >-
+  Tests cover password presence, unavailable credential data, issuer mismatches and unauthenticated
+  forwarding. Integration evidence records the checked credential inventories and routes.
+gaps:
+- Federated identity authentication methods and group restrictions need identity-provider evidence.
+- Applications, other load balancer types and repository organization authentication require
+  additional coverage.

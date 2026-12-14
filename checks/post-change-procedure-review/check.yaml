@@ -1,0 +1,19 @@
+id: post-change-procedure-review
+title: Procedure review for merged lifecycle changes
+description: Checks for linked runbook updates or recorded review of changes to lifecycle procedures.
+kind: event
+targets: repos
+repositories: deployment
+frequency: daily
+requirements:
+- id: KSI-SVC-PRR
+  why: Shows whether changes to declared lifecycle paths have updated procedures or an attributable independent procedure review.
+limits:
+- Covers pull requests merged to the deployment branch during the UTC day and the declared lifecycle paths. Both paths of a rename affect scope. A linked runbook added or updated at its declared path counts. A deletion or rename away does not count as a runbook update.
+- A comment or submitted review with a line starting with the procedure-review marker counts only if it has an attributable non-author identity and was present before merge. Posts last edited at or after merge and unpublished or dismissed reviews do not count. Inline comments must link to an attributable submitted review.
+- This check establishes the presence of a runbook change or review record. It does not evaluate the contents of the runbook or the quality of the review.
+rules:
+  procedures.not-reviewed:
+    kind: violation
+    title: A merged lifecycle change lacks a procedure update or independent review
+    fix: Update a linked runbook or record the procedure review on the pull request before merging.

@@ -1,0 +1,44 @@
+{
+  "check": "aws-manual-changes",
+  "target": "example",
+  "collected_at": "2026-10-02T03:00:00Z",
+  "covers_date": "2026-10-01",
+  "scans": [
+    {
+      "region": "eu-west-1",
+      "source": "trail-logs",
+      "excluded": 2,
+      "changes": [
+        {
+          "actor": "iam:role/example-runner",
+          "event_source": "iam.amazonaws.com",
+          "event_name": "CreateRole",
+          "count": 1,
+          "first": "2026-10-01T04:30:00Z",
+          "last": "2026-10-01T04:30:00Z"
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "automation": [
+      {
+        "id": "sample-deployer",
+        "actor": "iam:role/example-runner",
+        "region": null,
+        "class": "deployment",
+        "status": "approved",
+        "source_reference": "https://example.test/automation/runner",
+        "allowed_sensitive_events": ["iam.amazonaws.com:CreateRole"]
+      }
+    ],
+    "provenance": {
+      "repository": "example/review",
+      "path": "compliance/registers/cloud-automation.yaml",
+      "branch": "main",
+      "revision": "example-revision",
+      "blob": "example-blob"
+    }
+  },
+  "incomplete": []
+}

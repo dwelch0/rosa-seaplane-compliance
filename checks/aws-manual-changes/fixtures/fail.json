@@ -1,0 +1,28 @@
+{
+  "check": "aws-manual-changes",
+  "target": "example",
+  "collected_at": "2026-10-02T03:00:00Z",
+  "covers_date": "2026-10-01",
+  "scans": [
+    {
+      "region": "eu-west-1",
+      "source": "event-history",
+      "excluded": 0,
+      "changes": [
+        {
+          "actor": "iam:user/example",
+          "event_source": "cloudtrail.amazonaws.com",
+          "event_name": "StopLogging",
+          "count": 1,
+          "first": "2026-10-01T04:30:00Z",
+          "last": "2026-10-01T04:30:00Z"
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "automation": [],
+    "provenance": {"local": true, "file": "cloud-automation.yaml"}
+  },
+  "incomplete": []
+}

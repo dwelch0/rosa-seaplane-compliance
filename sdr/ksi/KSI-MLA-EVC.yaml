@@ -1,0 +1,17 @@
+id: KSI-MLA-EVC
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks review default-branch protection and Tide enforcement, and render declared workload
+  manifests to examine security contexts, selected role permissions and interface access
+  configuration.
+automation: >-
+  Each daily run reads GitHub rulesets, checked-in chart and values files, Tide configuration and
+  scoped exception records. Helm renders the declared workloads at a pinned source revision.
+validation: >-
+  Tests exercise branch enforcement, chart coverage, unsafe rendered settings and scoped exceptions.
+  Integration verification records the branch and rendered revision used by each check.
+gaps:
+- Runtime overrides, unmanaged workloads and live permissions need separate evidence.
+- Administrative enforcement depends on reading rulesets and bypass lists.
+- Periodic CI jobs require their own evidence.

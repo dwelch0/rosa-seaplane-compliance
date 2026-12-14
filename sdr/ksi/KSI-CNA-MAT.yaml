@@ -1,0 +1,18 @@
+id: KSI-CNA-MAT
+owner: platform-team
+reviewed: false
+measures: >-
+  Checks compare discovered public entry points with reviewed protections. The AWS network baseline
+  adds assessments of default security groups, public addressing, ingress exposure, and gateway and
+  load balancer settings.
+automation: >-
+  Each daily run reads Security Hub and the deployed API Gateway, CloudFront and load balancer
+  configurations for the accounts in scope.
+validation: >-
+  Tests cover discovery, reviewed settings and unapproved exposures. Integration verification
+  inventories the declared accounts and reports the observed configuration and available provider
+  assessments.
+gaps:
+- Endpoint and network settings cover configured AWS controls.
+- Workload isolation, effective reachability, internal authorization and triage need separate
+  evidence.

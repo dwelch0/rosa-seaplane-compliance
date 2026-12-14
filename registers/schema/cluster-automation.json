@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Approved Kubernetes automation classes",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Logical name. Omit for all accounts."
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$",
+            "description": "Omit for all regions."
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "actor", "class", "node-authenticated", "may-change-rbac", "source-reference"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "actor": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "class": {"enum": ["control-plane", "eks-managed", "service-account", "node", "operator-tool", "automation"]},
+        "node-authenticated": {"type": "boolean"},
+        "may-change-rbac": {"type": "boolean"},
+        "source-reference": {
+          "description": "An HTTPS evidence reference or the provisional Initial configuration marker.",
+          "anyOf": [
+            {"type": "string", "format": "uri", "pattern": "^https://[^\\s]+$"},
+            {"const": "Initial configuration"}
+          ]
+        }
+      }
+    }
+  }
+}

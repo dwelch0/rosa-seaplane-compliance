@@ -1,0 +1,44 @@
+{
+  "check": "node-image-baseline",
+  "target": "example-account",
+  "collected_at": "2026-01-22T00:00:00Z",
+  "regions": [{
+    "name": "eu-west-1",
+    "excluded": 1,
+    "nodes": [{
+      "id": "i-example",
+      "clusters": ["example-cluster"],
+      "tags": {"eks:cluster-name": "example-cluster"},
+      "image_id": "ami-aaaaaaaa",
+      "launch_time": "2026-01-01T00:00:00Z",
+      "metadata_hops": 2,
+      "metadata_tokens": "required",
+      "metadata_endpoint": "enabled",
+      "role": "example-role"
+    }],
+    "images": {"ami-aaaaaaaa": {
+      "name": "example-image",
+      "owner": "example-owner",
+      "owner_alias": null,
+      "created_at": "2025-01-01T00:00:00Z"
+    }}
+  }],
+  "roles": {"example-role": {
+    "attached": ["arn:aws:iam::aws:policy/ExamplePolicy"],
+    "inline": ["example-inline"],
+    "session_statements": []
+  }},
+  "expected": {
+    "max_age_days": 21,
+    "owners": {"amazon": ["example-*"]},
+    "pins": [{
+      "cluster": "example-cluster",
+      "region": "eu-west-1",
+      "pipeline": "example-cluster-pipeline",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "image": "ami-aaaaaaaa"
+    }],
+    "exceptions": [],
+    "provenance": {"exceptions": {"local": true, "file": "exceptions.yaml"}}
+  }
+}

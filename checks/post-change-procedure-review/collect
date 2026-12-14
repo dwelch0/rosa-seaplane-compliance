@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Read the changed files and timestamped review markers on merged pull requests."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.github import deployment_reviews, github
+from collectors.github.commits import Gh
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for, parse_time, utc_iso
+from tool import environment
+
+MARKER = "procedure-review:"
+
+
+def marker(body):
+    return any(line.startswith(MARKER) for line in (body or "").splitlines())
+
+
+def author_login(author):
+    return author["login"].casefold() if author else None
+
+
+def record(source, reference, author, recorded, edited):
+    return {"source": source, "reference": reference, "author": author_login(author),
+            "recorded_at": utc_iso(recorded), "edited_at": utc_iso(edited) if edited else None}
+
+
+def review_records(gh, repo, number):
+    reviews = list(deployment_reviews.submitted_reviews(gh, repo, number))
+    for row in reviews:
+        if marker(row["body"]):
+            yield record("review", row["url"], row["author"], row["submittedAt"], row["lastEditedAt"])
+    for row in github.pages(gh, f"repos/{repo}/issues/{number}/comments"):
+        if marker(row["body"]):
+            yield record("comment", row["html_url"], row["user"], row["created_at"], row["updated_at"])
+    submitted = {int(row["fullDatabaseId"]): parse_time(row["submittedAt"])
+                 for row in reviews if row["fullDatabaseId"] is not None}
+    for row in github.pages(gh, f"repos/{repo}/pulls/{number}/comments"):
+        when = submitted.get(row["pull_request_review_id"])
+        if when and marker(row["body"]):
+            published = max(when, parse_time(row["created_at"]))
+            yield record("inline comment", row["html_url"], row["user"], published, row["updated_at"])
+
+
+def collect(target, gh=None, config=None):
+    gh = Gh() if gh is None else gh
+    config = environment.load() if config is None else config
+    expected = {"procedures": config["procedures"]}
+    if not expected["procedures"]:
+        raise CollectionError("No lifecycle path and runbook relationships are declared")
+    branch = github.assessed_branch(gh, target)
+    window = day_for(os.environ["RSC_DATE"])
+    pulls, incomplete = deployment_reviews.merged_pulls(gh, target, branch, window)
+    if incomplete:
+        raise CollectionError(incomplete[0])
+    observations = []
+    for pull in pulls:
+        number = pull["number"]
+        author = author_login(pull["author"])
+        if author is None:
+            raise CollectionError(f"PR #{number} has no attributable author")
+        files, incomplete = deployment_reviews.changed_files(gh, target, number, pull["changedFiles"])
+        if incomplete:
+            raise CollectionError(incomplete[0])
+        updated = sorted(row["filename"] for row in files if row["status"] != "removed")
+        observations.append({"number": number, "author": author, "merged_at": utc_iso(pull["mergedAt"]),
+                             "changed_paths": deployment_reviews.affected_paths(files), "updated_paths": updated,
+                             "markers": list(review_records(gh, target, number))})
+    return envelope(target, branch=branch, pull_requests=observations, expected=expected)
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

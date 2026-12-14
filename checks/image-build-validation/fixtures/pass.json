@@ -1,0 +1,58 @@
+{
+  "check": "image-build-validation",
+  "target": "example/deploy",
+  "collected_at": "2026-10-02T03:00:00Z",
+  "covers_date": "2026-10-01",
+  "branch": "example-branch",
+  "merged_pull_count": 1,
+  "pull_requests": [
+    {
+      "number": 7,
+      "revision": "cccccccccccccccccccccccccccccccccccccccc",
+      "parent": "dddddddddddddddddddddddddddddddddddddddd",
+      "merged_at": "2026-10-01T10:00:00Z",
+      "pins": [{
+          "path": "config/values.yaml",
+          "key": "service.image",
+          "before": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }]
+    }
+  ],
+  "expected": {
+    "pins": [{
+        "path": "config/values.yaml",
+        "key": "service.image",
+        "repository": "example/service",
+        "build_app": "example-builder",
+        "build_context": "^Build / service$",
+        "contract_context": "^Artifact policy / service$"
+    }]
+  },
+  "build_history": [
+    {
+      "repository": "example/service",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "complete": true,
+      "runs": [
+        {
+          "id": 1,
+          "name": "Build / service",
+          "producer": "example-builder",
+          "started_at": "2026-10-01T09:00:00Z",
+          "completed_at": "2026-10-01T09:10:00Z",
+          "result": "success"
+        },
+        {
+          "id": 2,
+          "name": "Artifact policy / service",
+          "producer": "example-builder",
+          "started_at": "2026-10-01T09:10:00Z",
+          "completed_at": "2026-10-01T09:15:00Z",
+          "result": "success"
+      }]
+    }
+  ],
+  "incomplete": []
+}

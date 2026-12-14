@@ -43,3 +43,8 @@ class Aws:
                 continue
             raise AwsError(mask_account_ids(err.splitlines()[-1] if err else "aws call failed")[:200])
         raise AwsError("throttled")  # pragma: no cover (loop always returns or raises)
+
+    def list(self, service, operation, key, *args, region=None):
+        """Return a required response field from the CLI's combined pages."""
+        extra = ("--region", region) if region else ()
+        return self.call(service, operation, *extra, *args, region=region)[key]

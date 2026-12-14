@@ -1,0 +1,30 @@
+id: data-store-retention
+title: Data-store recovery and retention
+description: Compares observed backup freshness and retention with each store's reviewed recovery objectives.
+kind: state
+frequency: daily
+targets: accounts
+requirements:
+  - id: KSI-RPL-ABO
+    why: Compares point-in-time recovery settings, recoverable timestamps and backup retention with the reviewed store objectives.
+  - id: KSI-SVC-RUD
+    why: Records automatic expiry for retained object versions and backup points to inform data-removal reviews.
+limits:
+  - Discovers DynamoDB tables, RDS clusters and standalone instances, general-purpose S3 buckets and AWS Backup recovery points in declared regions. Counts cluster-member instances and buckets in other regions separately.
+  - DynamoDB and RDS provide native backup retention and latest restorable timestamps. Configured retention and reported timestamps require a separate restore exercise to prove restorability.
+  - S3 versioning and enabled noncurrent-version expiration rules describe configured retention. Freshness of a recoverable point and coverage of object versions that predate versioning need separate evidence.
+  - AWS Backup uses the shortest observed retention among available points for an exact source ARN. Snapshot-only resource types can corroborate freshness from their creation or initiation times. Copies and continuous-capable points require an authoritative restore timestamp.
+  - Proposed objectives leave the evaluation incomplete. Maximum retention, deletion completion, off-account copy requirements, and stores outside the listed source types need separate evidence.
+rules:
+  retention.unlisted-store:
+    kind: violation
+    title: A discovered data store has no recorded recovery objective
+    fix: Record and review an objective for the exact store in its account and region.
+  retention.below-objective:
+    kind: violation
+    title: A data store falls below its approved recovery objective
+    fix: Restore the required retention or recovery-point freshness for the affected store.
+  retention.incomplete:
+    kind: incomplete
+    title: A data-store recovery objective could not be evaluated
+    fix: Confirm the exact approved objective and obtain the missing recovery evidence.

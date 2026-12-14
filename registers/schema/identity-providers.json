@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Approved identity providers and issuers",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Logical name. Omit for all accounts."
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$",
+            "description": "Omit for all regions."
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "kind", "protocol", "name", "issuer"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+            "kind": {"const": "provider"},
+            "protocol": {"const": "saml"},
+            "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "issuer": {"type": "string", "format": "uri", "description": "Exact SAML metadata entity ID."},
+            "starts": {"type": "string", "format": "date"},
+            "expires": {"type": "string", "format": "date"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "kind", "protocol", "name", "issuer", "client-ids"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+            "kind": {"const": "provider"},
+            "protocol": {"const": "oidc"},
+            "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "issuer": {"type": "string", "format": "uri", "pattern": "^https://[^\\s]+$"},
+            "client-ids": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "uniqueItems": true
+            },
+            "starts": {"type": "string", "format": "date"},
+            "expires": {"type": "string", "format": "date"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "kind", "issuer"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+            "kind": {"const": "issuer"},
+            "issuer": {"type": "string", "format": "uri", "pattern": "^https://[^\\s]+$"},
+            "starts": {"type": "string", "format": "date"},
+            "expires": {"type": "string", "format": "date"}
+          }
+        }
+      ]
+    }
+  }
+}

@@ -28,9 +28,9 @@ class ReportBoundaryTests(unittest.TestCase):
     def test_history_uses_actual_rule_mappings_and_latest_run_for_the_day(self):
         catalog = checks.load()
         rule = "VDR-TFR-MVX"
-        catalog["change-logging"]["requirements"].append({"id": rule, "why": "Fixture mapping."})
+        catalog["aws-audit-logging"]["requirements"].append({"id": rule, "why": "Fixture mapping."})
         runs = [{"run_id": run_id, "environment": "fixture", "covers_date": day,
-                 "checks": {"change-logging": {"result": result, "targets": {}}}}
+                 "checks": {"aws-audit-logging": {"result": result, "targets": {}}}}
                 for run_id, day, result in [
                     ("20261127T010000Z", "2026-11-26", "pass"),
                     ("20261127T020000Z", "2026-11-26", "fail"),

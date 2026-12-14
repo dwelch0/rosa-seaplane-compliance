@@ -1,0 +1,41 @@
+id: boundary-scope-complete
+title: Account, region and deployment inventory
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-PIY-GIV
+  why: Discovers deployable units and snapshot accounts and reconciles them against the declared boundary.
+description: Compares explicitly opted-in regions, Kubernetes clusters, deployment pipelines and
+  snapshot account names with the environment declarations.
+limits:
+- The designated account target evaluates account names from the account snapshot for configured regions.
+  Organization accounts absent from the snapshot require separate discovery.
+- Default region availability is recorded through resource discovery. Region access controls
+  require separate assessment.
+- Cluster and pipeline discovery covers all enabled regions. Other resource types require separate discovery.
+rules:
+  boundary.region-undeclared:
+    kind: violation
+    title: An explicitly opted-in region is undeclared
+    fix: Reconcile the region opt-in with the approved environment scope.
+  boundary.cluster-undeclared:
+    kind: violation
+    title: A cluster is undeclared for its region
+    fix: Reconcile the cluster location with the environment declarations.
+  boundary.cluster-missing:
+    kind: violation
+    title: A declared cluster is missing
+    fix: Verify the cluster was deployed in its declared region.
+  boundary.pipeline-undeclared:
+    kind: violation
+    title: A deployment pipeline is undeclared for its region
+    fix: Reconcile the pipeline location with the environment declarations.
+  boundary.pipeline-missing:
+    kind: violation
+    title: A declared deployment pipeline is missing
+    fix: Verify the pipeline was deployed in its declared region.
+  boundary.account-undeclared:
+    kind: violation
+    title: A snapshot account is absent from the declared boundary
+    fix: Review the account and reconcile it with the approved inventory.

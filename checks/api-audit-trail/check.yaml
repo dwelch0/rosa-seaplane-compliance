@@ -1,0 +1,31 @@
+id: api-audit-trail
+title: API request completion audit trail
+description: Reconciles forwarded gateway attempts to their individual application audit events.
+kind: event
+targets: gateways
+gateway-scope: cluster-api
+frequency: daily
+requirements:
+  - id: KSI-MLA-LET
+    why: Corroborates application audit events for observed forwarded requests by their gateway-generated identifiers.
+  - id: KSI-MLA-RVL
+    why: Detects missing, duplicate or inconsistent audit records during automated daily review.
+rules:
+  audit-trail.missing:
+    kind: violation
+    title: A forwarded request has no application completion record
+    fix: Investigate request delivery, application instrumentation and audit log ingestion using the correlation ID.
+  audit-trail.mismatch:
+    kind: violation
+    title: A gateway attempt and its application completion do not correlate uniquely
+    fix: Check gateway identity mappings, application logging, timestamps and duplicate ingestion.
+  audit-trail.incomplete:
+    kind: incomplete
+    title: Application audit trail coverage is incomplete
+    fix: Verify matching log formats, access, ingestion, collection limits and time boundaries.
+limits:
+  - Scoped to the declared API gateway and application streams. The extended, gateway-generated request identity is the correlation key.
+  - Numeric integration fields identify a forwarding attempt. A connection or integration failure may prevent the application from receiving it.
+  - Uses the UTC gateway log day and an application window extended by the configured correlation tolerance. Gateway-only rejections with explicit integration placeholders do not require an application event.
+  - Caller, method, and time must agree on each pair. A valid application allow, deny, error, or unknown decision remains evidence independently of the HTTP result. Status zero records an aborted handler.
+  - Caps, malformed relevant events and runs before the buffered application window closes leave coverage incomplete. Log source availability and retention bound the assessment.

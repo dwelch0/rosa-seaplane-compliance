@@ -22,20 +22,27 @@ import json
 import re
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tool"))
 
 import aws_access  # noqa: E402
 import environment  # noqa: E402
+from collectors.aws import logs_insights  # noqa: E402
+from collectors.aws.client import Aws, AwsError  # noqa: E402
+from collectors.runtime import CollectionError  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
 DEFINITION = ROOT / "environments/aws-readonly-role.yaml"
 ID_RE = re.compile(r"[0-9]{12}")
 TAG_RE = re.compile(r"[\w\s.:/=+\-@]{1,256}")
 WRITE_PROBES = ["iam:CreateUser", "iam:AttachRolePolicy", "s3:PutObject", "ec2:TerminateInstances"]
+LOG_QUERY_ACTIONS = {"logs:StartQuery", "logs:GetQueryResults"}
 
 
 class DefinitionError(ValueError):
@@ -67,8 +74,24 @@ def load_definition(path: Path = DEFINITION) -> dict:
     for a in d["actions"]:
         if not re.fullmatch(r"[a-z0-9-]+:[A-Za-z*]+", a.get("action", "")) or not a.get("needed-by"):
             raise DefinitionError(f"action needs service:Action and needed-by: {a}")
+        if any(fnmatchcase(action.lower(), a["action"].lower()) for action in LOG_QUERY_ACTIONS):
+            raise DefinitionError(f"{a['action']} can only be granted on configured log groups")
+        if fnmatchcase("dynamodb:getitem", a["action"].lower()):
+            raise DefinitionError(f"{a['action']} requires explicit table scope")
         if not re.match(r"(?:[a-z0-9-]+:)(Get|List|Describe|Lookup|Generate|View|Batch)", a["action"].replace("*", "")):
             raise DefinitionError(f"{a['action']} does not look read-only")
+    queries = d.get("log-query-actions", [])
+    if not isinstance(queries, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get("action"), str)
+            or item["action"] not in LOG_QUERY_ACTIONS or not item.get("needed-by")
+            for item in queries):
+        raise DefinitionError("log-query-actions needs a supported query action and needed-by for each entry")
+    if queries and (len(queries) != len(LOG_QUERY_ACTIONS) or {a["action"] for a in queries} != LOG_QUERY_ACTIONS):
+        raise DefinitionError("log-query-actions must declare StartQuery and GetQueryResults once each")
+    archive = d.get("audit-archive-assume-role")
+    if archive is not None and (not isinstance(archive, dict) or archive.get("action") != "sts:AssumeRole"
+                                or not archive.get("needed-by")):
+        raise DefinitionError("audit-archive-assume-role must declare sts:AssumeRole with needed-by")
     return d
 
 
@@ -77,9 +100,27 @@ def trust_policy(account_id: str) -> dict:
         "Effect": "Allow", "Principal": {"AWS": f"arn:aws:iam::{account_id}:root"}, "Action": "sts:AssumeRole"}]}
 
 
-def inline_policy(d: dict) -> dict:
-    return {"Version": "2012-10-17", "Statement": [{
-        "Sid": "ExplicitReadOnly", "Effect": "Allow", "Action": sorted({a["action"] for a in d["actions"]}), "Resource": "*"}]}
+def log_group_arns(account, region, group):
+    arn = f"arn:aws:logs:{region}:{account}:log-group:{group}"
+    # CloudWatch Logs has two ARN forms for the same group. The colon separates the
+    # suffix from the exact group name, so similarly named groups are excluded.
+    return [arn, f"{arn}:*"]
+
+
+def inline_policy(d: dict, account=None, log_query_groups=None, archive_role_arn=None) -> dict:
+    statements = [{"Sid": "ExplicitReadOnly", "Effect": "Allow",
+                   "Action": sorted({a["action"] for a in d["actions"]}), "Resource": "*"}]
+    if log_query_groups and d.get("log-query-actions"):
+        resources = [arn for region, groups in sorted(log_query_groups.items()) for group in sorted(groups)
+                     for arn in log_group_arns(account, region, group)]
+        statements.append({"Sid": "QueryComplianceLogGroups", "Effect": "Allow",
+                           "Action": sorted(a["action"] for a in d["log-query-actions"]), "Resource": resources})
+    if archive_role_arn and d.get("audit-archive-assume-role"):
+        if not aws_access.ROLE_ARN.fullmatch(archive_role_arn):
+            raise DefinitionError("audit archive access requires one IAM role ARN")
+        statements.append({"Sid": "AssumeAuditArchiveReader", "Effect": "Allow",
+                           "Action": "sts:AssumeRole", "Resource": archive_role_arn})
+    return {"Version": "2012-10-17", "Statement": statements}
 
 
 def aws(profile: str, *args: str, check: bool = True) -> str:
@@ -111,6 +152,12 @@ def cmd_plan(args, d) -> None:
     for p in d["managed-policies"]:
         print(f"  attach {p['arn']}")
     print(f"  inline policy ExplicitReadOnly: {', '.join(sorted(a['action'] for a in d['actions']))}")
+    if args.log_query_groups and d.get("log-query-actions"):
+        print(f"  scoped log queries: {', '.join(sorted(LOG_QUERY_ACTIONS))}")
+        for region, groups in sorted(args.log_query_groups.items()):
+            print(f"    {region}: {', '.join(groups)}")
+    if args.archive and d.get("audit-archive-assume-role"):
+        print("  sts:AssumeRole on the configured audit archive reader")
     print(f"  tags: {d.get('tags', {})}")
     print("No changes made (plan only).")
     del acct
@@ -120,6 +167,7 @@ def cmd_apply(args, d) -> None:
     if not args.yes:
         raise SystemExit("ERROR: refusing to write without --yes (run `plan` first)")
     acct = account_id(args.profile)
+    policy = inline_policy(d, acct, args.log_query_groups, args.archive["role_arn"] if args.archive else None)
     name = d["role-name"]
     tags = [f"Key={k},Value={v}" for k, v in d.get("tags", {}).items()]
     if existing(args.profile, name):
@@ -135,7 +183,7 @@ def cmd_apply(args, d) -> None:
     for p in d["managed-policies"]:
         aws(args.profile, "iam", "attach-role-policy", "--role-name", name, "--policy-arn", p["arn"])
     aws(args.profile, "iam", "put-role-policy", "--role-name", name, "--policy-name", "ExplicitReadOnly",
-        "--policy-document", json.dumps(inline_policy(d)))
+        "--policy-document", json.dumps(policy))
     print("attached managed policies and the inline policy. Run `verify` next.")
 
 
@@ -165,7 +213,41 @@ def cmd_verify(args, d) -> None:
         print(f"  {'ok  ' if ok else 'FAIL'} {label}")
     if bad:
         raise SystemExit("ERROR: the role cannot do something it needs")
+    if args.log_query_groups and d.get("log-query-actions"):
+        verify_log_queries(args, acct, arn)
+    if args.archive and d.get("audit-archive-assume-role"):
+        assumed = json.loads(aws(aws_access.AUDIT_ARCHIVE_PROFILE, "sts", "get-caller-identity"))
+        if assumed["Account"] != args.archive["owner"]:
+            raise SystemExit("ERROR: the audit archive profile is not in the configured bucket owner account")
+        print("  ok   audit archive reader role assumption")
     print("  verified: reads work, writes are not allowed.")
+
+
+def verify_log_queries(args, account, role_arn):
+    end = datetime.now(timezone.utc).replace(microsecond=0)
+    start = end - timedelta(minutes=5)
+    reader = Aws(args.ro_profile)
+    for region, groups in sorted(args.log_query_groups.items()):
+        unlisted = "rsc-unlisted-query-probe"
+        while unlisted in groups:
+            unlisted += "-x"
+        outside = log_group_arns(account, region, unlisted)
+        simulation = json.loads(aws(
+            args.profile, "iam", "simulate-principal-policy", "--policy-source-arn", role_arn,
+            "--action-names", *sorted(LOG_QUERY_ACTIONS), "--resource-arns", *outside))
+        decisions = [(item.get("EvalActionName"), result.get("EvalResourceName"),
+                      result.get("EvalResourceDecision", result.get("EvalDecision")))
+                     for item in simulation.get("EvaluationResults", [])
+                     for result in item.get("ResourceSpecificResults") or [item]]
+        denied = {(action, resource) for action, resource, decision in decisions
+                  if decision in ("implicitDeny", "explicitDeny")}
+        expected = {(action, resource) for action in LOG_QUERY_ACTIONS for resource in outside}
+        if len(decisions) != len(expected) or denied != expected:
+            raise DefinitionError(f"cannot verify that queries outside the allowed log groups are denied in {region}")
+        for group in groups:
+            logs_insights.query(reader, region=region, log_group=group, start=start, end=end,
+                              expression="stats count(*) as events", aggregate=True)
+            print(f"  ok   Logs Insights query in {region}: {group}")
 
 
 def cmd_delete(args, d) -> None:
@@ -193,7 +275,9 @@ def main() -> None:
     try:
         d = load_definition()
         env = environment.load(args.env)
-        names = [a["name"] for a in env["accounts"]]
+        archive = aws_access.audit_archive()
+        accounts = {a["name"]: a for a in env["accounts"]}
+        names = list(accounts)
         chosen = names if args.account == "all" else [args.account]
         unknown = [n for n in chosen if n not in names]
         if unknown:
@@ -205,8 +289,10 @@ def main() -> None:
                 print(f"== {env['name']} / {name}")
                 args.profile = aws_access.admin_profile(name)
                 args.ro_profile = aws_access.readonly_profile(name)
+                args.log_query_groups = accounts[name]["log_query_groups"]
+                args.archive = archive if name == "central" else None
                 {"plan": cmd_plan, "apply": cmd_apply, "verify": cmd_verify, "delete": cmd_delete}[args.command](args, d)
-    except (DefinitionError, environment.EnvironmentError_, aws_access.AccessError) as e:
+    except (DefinitionError, environment.EnvironmentError_, aws_access.AccessError, AwsError, CollectionError) as e:
         sys.exit(f"ERROR: {mask(str(e))}")
 
 

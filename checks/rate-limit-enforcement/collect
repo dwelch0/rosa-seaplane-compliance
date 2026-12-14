@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Read rule health, fail-open alert history and limiter enablement."""
+import json
+import math
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.gateway import declared_rest_api, read_credentials
+from collectors.prometheus import Metrics
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for, parse_time
+from tool import environment
+
+SAMPLE_SECONDS = 60
+
+
+class RateMetrics(Metrics):
+    def _get(self, path, params):
+        return super()._get(path, {"partial_response": "false", **params})
+
+    def instant(self, promql, at):
+        return self._get("/api/v1/query", {"query": promql, "time": f"{at:.0f}"})["result"]
+
+    def rules(self):
+        return self._get("/api/v1/rules", {"type": "alert"})["groups"]
+
+
+def selector(metric, labels, patterns=()):
+    terms = [f"{key}={json.dumps(value)}" for key, value in labels.items()]
+    terms.extend(f"{key}=~{json.dumps(value)}" for key, value in patterns)
+    return metric + "{" + ",".join(terms) + "}"
+
+
+def binary_sample(row):
+    value = float(row["value"][1])
+    if value not in (0, 1):
+        raise CollectionError("expected a binary rate-limit observation")
+    return int(value)
+
+
+def ruler_values(metrics, query, instants):
+    rows = metrics.range(query, instants.start, instants[-1], instants.step)
+    if len(rows) > 1:
+        raise CollectionError("expected one aggregate ruler series")
+    samples = rows[0]["values"] if rows else []
+    values = {timestamp: float(value) for timestamp, value in samples}
+    if len(values) != len(samples) or any(timestamp not in instants for timestamp in values):
+        raise CollectionError("unexpected timestamps in ruler history")
+    return [value for value in values.values() if math.isfinite(value)]
+
+
+def ruler_history(metrics, settings, instants, groups):
+    # Escape the file/name separator so the gateway does not interpret it as a query parameter separator.
+    group = (("rule_group", rf"(.*\x3b)?{re.escape(settings['group'])}"),)
+    cluster = {"cluster": settings["cluster"]}
+    last_eval = selector("prometheus_rule_group_last_evaluation_timestamp_seconds", cluster, group)
+    failed = selector("prometheus_rule_evaluation_failures_total", cluster, group)
+    ages = ruler_values(metrics, f"time() - max({last_eval})", instants)
+    failures = ruler_values(metrics, f"max(increase({failed}[5m]))", instants)
+    if any(value < 0 for value in failures):
+        raise CollectionError("negative ruler failure delta")
+    return {"interval_seconds": min((item["interval"] for item in groups), default=None),
+            "age_samples": len(ages), "failure_samples": len(failures), "oldest_seconds": max(ages, default=None),
+            "newest_seconds": min(ages, default=None), "highest_failure_delta": max(failures, default=None)}
+
+
+def observe(metrics, settings, instants, at):
+    scope = {"cluster": settings["cluster"], "namespace": settings["namespace"]}
+    running = settings["running-pods-selector"]
+    pod = (("pod", re.escape(running["pod-name-prefix"]) + ".+"),)
+    running_selector = selector(running["metric"], {**running["labels"], **scope}, pod)
+    enabled_selector = selector(settings["enabled-metric"], {**scope, "service": settings["service"]})
+    alert_selector = selector("ALERTS", {"cluster": settings["cluster"], "alertname": settings["alert"],
+                                         "alertstate": "firing"})
+
+    groups = [group for group in metrics.rules() if group["name"] == settings["group"]]
+    rules = [{"name": rule["name"], "health": rule["health"], "last_error": rule.get("lastError") or ""}
+             for group in groups
+             for rule in group["rules"] if rule["name"] in settings["rules"]]
+    peaks = metrics.instant(f"max(max_over_time({alert_selector}[1d]))", at)
+    if len(peaks) > 1:
+        raise CollectionError("expected at most one fail-open alert peak")
+    running_rows = metrics.instant(f"max by(pod)(max_over_time({running_selector}[1d])) == 1", at)
+    enabled_rows = metrics.instant(f"min by(pod)(min_over_time({enabled_selector}[1d]))", at)
+    running_pods = sorted(row["metric"]["pod"] for row in running_rows if binary_sample(row) == 1)
+    enabled = [{"pod": row["metric"]["pod"], "value": binary_sample(row)} for row in enabled_rows]
+    if len(set(running_pods)) != len(running_rows) or len({row["pod"] for row in enabled}) != len(enabled):
+        raise CollectionError("inconsistent per-pod rate-limit observations")
+    return {"rules": rules, "alert_peak": binary_sample(peaks[0]) if peaks else None,
+            "running_pods": running_pods, "enabled": enabled,
+            "evaluation": ruler_history(metrics, settings, instants, groups),
+            "expected": {"rules": settings["rules"], "alert": settings["alert"], "evaluation_samples": len(instants)}}
+
+
+def collect(target):
+    config = environment.load()
+    settings = config["rate-limit"]
+    definition = environment.gateway(config, target)
+    if definition != environment.rate_limit_gateway(config):
+        raise CollectionError("target is not the declared rate-limit telemetry gateway")
+    region, stage = definition["region"], definition["stage"]
+    aws = Aws(os.environ["AWS_PROFILE"])
+    api = declared_rest_api(aws, definition)
+    url = f"https://{api['id']}.execute-api.{region}.amazonaws.com/{stage}"
+    metrics = RateMetrics(url, read_credentials(aws), region)
+    window = day_for(os.environ["RSC_DATE"])
+    start, end = (int(parse_time(window[key]).timestamp()) for key in ("start", "end"))
+    instants = range(start + SAMPLE_SECONDS, end + 1, SAMPLE_SECONDS)
+    return envelope(target, observations=[observe(metrics, settings, instants, end - 1)])
+
+
+if __name__ == "__main__":
+    run(collect)

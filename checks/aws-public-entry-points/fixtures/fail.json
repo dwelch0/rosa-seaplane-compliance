@@ -1,0 +1,16 @@
+{
+  "check": "aws-public-entry-points",
+  "target": "example",
+  "collected_at": "2026-01-01T00:00:00Z",
+  "shield_subscription": "INACTIVE",
+  "entry_points": [{
+    "type": "alb",
+    "name": "sample-alb",
+    "region": "example-region",
+    "tags": {"service": "public-ui"},
+    "default_endpoint": false,
+    "units": [{"name": "HTTPS:443", "protocol": "HTTPS", "rules": [{"name": "default", "actions": ["authenticate-oidc", "forward"]}], "tls_policy": "ELBSecurityPolicy-TLS-1-2-2017-01", "routes": [], "waf": false, "rate_rules": []}],
+    "shield_protected": false
+  }],
+  "expected": {"entry_points": [{"id": "public-ui", "type": "alb", "region": "example-region", "name": "", "match_tags": {"service": "public-ui"}, "authentication": "oidc", "rate_limit": "required", "waf": "required", "tls_policy": "tls", "default_endpoint": "forbidden", "transport": "terminate"}], "provenance": {"local": true, "file": "entry-points.yaml"}}
+}

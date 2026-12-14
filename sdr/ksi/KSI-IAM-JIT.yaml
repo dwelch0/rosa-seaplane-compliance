@@ -1,0 +1,17 @@
+id: KSI-IAM-JIT
+owner: platform-team
+reviewed: false
+measures: >-
+  The session check compares successful assumptions of reviewed or administrator-equivalent roles
+  with approved callers and session limits.
+automation: >-
+  Each daily run reads current IAM role and policy inventory, CloudTrail management history for
+  enabled regions, and the reviewed privileged-access records.
+validation: >-
+  Tests exercise caller matching, session limits, missing federation expiry and truncated event
+  history. Integration verification retains the session data needed to reconcile the findings with
+  the observed role assumption.
+gaps:
+- The check uses current policy and role inventory.
+- Roles deleted before collection and historical policy changes require separate evidence.
+- Independent operator access approvals and live Kubernetes role assignments remain separate inputs.

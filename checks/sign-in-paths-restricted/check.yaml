@@ -1,0 +1,42 @@
+id: sign-in-paths-restricted
+title: Public sign-in paths and federation providers
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-APM
+  why: Compares account federation providers and public sign-in issuers with reviewed expectations.
+- id: KSI-MLA-ALA
+  why: Checks identity controls on public listeners that front applications including the log and metrics UIs.
+description: Inventories federation providers and public application load-balancer rules and verifies
+  that forwarding uses authenticated routes and reviewed issuers.
+limits:
+- Covers account federation providers and every internet-facing application load balancer in configured regions.
+  Complete inventories can be empty. Boundary discovery independently checks region coverage.
+- Evaluates OIDC, Cognito and JWT authentication actions and identity federation records. Application permission enforcement,
+  identity-provider group restrictions, and other kinds of load balancers require separate evidence.
+- SAML provider records match by name and metadata entity ID. OIDC records also compare client IDs.
+  Account-wide provider inventory requires region-independent approvals. Regional provider
+  records remain visible in evidence. Listener issuer approvals match the observed region
+  or a region-independent record in scope for the account.
+rules:
+  sign-in.unapproved-provider:
+    kind: violation
+    title: An identity provider has no matching approval
+    fix: Remove the provider or verify its identity and update the reviewed provider register.
+  sign-in.forward-without-auth:
+    kind: violation
+    title: An HTTPS route forwards without first authenticating
+    fix: Require an authenticate action before forwarding traffic.
+  sign-in.unauthenticated-allowed:
+    kind: violation
+    title: A sign-in action permits unauthenticated requests
+    fix: Require authentication or deny unauthenticated requests.
+  sign-in.unapproved-issuer:
+    kind: violation
+    title: A sign-in action uses an unapproved issuer
+    fix: Use a reviewed issuer in the configured region.
+  sign-in.http-forward:
+    kind: violation
+    title: An HTTP listener forwards traffic directly
+    fix: Redirect requests to an authenticated HTTPS listener.

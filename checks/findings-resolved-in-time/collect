@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Read recorded findings and evidence-day coverage from published run history."""
+
+import os
+import sys
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.runtime import CollectionError, envelope, run
+from tool import checks, environment, history
+
+
+def required_inventory(config, catalog):
+    required = {}
+    for key, check in catalog.items():
+        if key == os.environ["RSC_CHECK"] or check["frequency"] != "daily":
+            continue
+        targets = environment.targets(config, check["targets"], check.get("account"),
+                                      repositories=check.get("repositories"), account_from=check.get("account-from"),
+                                      gateway_scope=check.get("gateway-scope"))
+        if not targets:
+            raise CollectionError(f"{key} has no declared targets for daily evidence")
+        required.update({(key, target["name"]): check["kind"] for target in targets})
+    if not required:
+        raise CollectionError("no daily evidence targets are declared")
+    return required
+
+
+def collect(target):
+    root, config = Path(os.environ["RSC_ROOT"]), environment.load()
+    through = date.fromisoformat(os.environ["RSC_DATE"])
+    inventory = required_inventory(config, checks.load(root))
+    findings, missing = history.finding_history(history.completed_records(root), inventory, config["name"], through)
+    thresholds = config["thresholds"]
+    return envelope(target, findings=findings, missing=missing,
+                    expected={"deadline_days": thresholds["finding-deadline-days"],
+                              "missed_run_days": thresholds["missed-run-days"]})
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

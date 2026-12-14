@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Read regional resources, Route 53 aliases and live hosted-cluster namespaces."""
+
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import leftovers
+from collectors.aws.client import Aws, AwsError
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.kube_metrics import cluster_metrics
+from collectors.runtime import CollectionError, envelope, run
+from tool import aws_access, environment
+
+REGION = r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+"
+ELB = re.compile(rf"[a-z0-9-]+\.(?:({REGION})\.elb|elb\.({REGION}))\.amazonaws\.com")
+CLOUDFRONT = re.compile(r"[a-z0-9-]+\.cloudfront\.net")
+
+
+def aliases(aws, home):
+    rows, unused = [], 0
+    for zone in aws.list("route53", "list-hosted-zones", "HostedZones", region=home):
+        zone_id = zone["Id"].removeprefix("/hostedzone/")
+        records = aws.list("route53", "list-resource-record-sets", "ResourceRecordSets",
+                           "--hosted-zone-id", zone_id, region=home)
+        for record in records:
+            if "AliasTarget" not in record:
+                continue
+            endpoint = leftovers.dns_name(record["AliasTarget"]["DNSName"])
+            elb = ELB.fullmatch(endpoint)
+            if not elb and not CLOUDFRONT.fullmatch(endpoint):
+                unused += 1
+                continue
+            identifier = "/".join(filter(None, (zone_id, record["Name"], record["Type"], record.get("SetIdentifier"))))
+            rows.append({"id": identifier, "target": endpoint, "target_region": (elb[1] or elb[2]) if elb else None})
+    return rows, unused
+
+
+def cloudfront_names(aws, home):
+    # The CLI's combined paginator result is empty when there are no distributions.
+    result = aws.call("cloudfront", "list-distributions", "--region", home, region=home)
+    return {row["DomainName"] for row in result["DistributionList"]["Items"]} if result else set()
+
+
+def alias_evidence(rows, region_rows, aws, other_accounts, home, incomplete):
+    regional_names = {row["name"]: {leftovers.dns_name(lb["dns"]) for lb in row["balancers"]} for row in region_rows}
+
+    @lru_cache(maxsize=None)
+    def inventory(region):
+        names = set(regional_names.get(region, ()))
+        complete = True
+        sources = [aws, *other_accounts] if region is None or region not in regional_names else other_accounts
+        for source in sources:
+            try:
+                endpoints = ({row["DNSName"] for group in leftovers.load_balancers(source, region) for row in group}
+                             if region else cloudfront_names(source, home))
+                names.update(map(leftovers.dns_name, endpoints))
+            except AwsError:
+                complete = False
+        return names, complete
+
+    for row in rows:
+        names, complete = inventory(row["target_region"])
+        row["observation"] = ("INVENTORY" if row["target"] in names else
+                              leftovers.dns_status(row["target"]) if complete else "UNRESOLVED")
+        if row["observation"] == "UNRESOLVED":
+            incomplete.append(f"could not establish the target of DNS alias {row['id']}")
+
+
+def collect(target, aws=None, gh=None, config=None, aws_factory=Aws, metrics_factory=cluster_metrics):
+    config = environment.load() if config is None else config
+    aws = aws_factory(os.environ["AWS_PROFILE"]) if aws is None else aws
+    at, incomplete = datetime.now(timezone.utc), []
+    region_rows = [leftovers.region_inventory(aws, region, at, {c["name"] for c in config["clusters"]}, incomplete)
+                   for region in leftovers.enabled_regions(aws, config["regions"])]
+    home = config["regions"][0]
+    records, other_aliases = aliases(aws, home)
+    peers = [aws_factory(aws_access.readonly_profile(a["name"])) for a in config["accounts"] if a["name"] != target]
+    alias_evidence(records, region_rows, aws, peers, home, incomplete)
+    register = read_register(Gh() if gh is None else gh, config["records"], "exceptions",
+                             environment=config["name"], account=target)
+    exceptions = [{key: row[key] for key in ("id", "region", "subject", "expires")}
+                  for row in register["entries"] if row["kind"] == "leftover"]
+    expected = {"grace_hours": config["thresholds"]["leftover-grace-hours"], "exceptions": exceptions,
+                "provenance": register["provenance"]}
+    return envelope(target, regions=region_rows, aliases=records, other_aliases=other_aliases,
+                    cluster_sets=live_inventory(config, at, metrics_factory, incomplete),
+                    incomplete=incomplete, expected=expected)
+
+
+def live_inventory(config, at, metrics_factory, incomplete):
+    expected = config["metrics"]["clusters"]
+    if not expected or set(expected) != {c["name"] for c in config["clusters"]}:
+        raise CollectionError("the metrics inventory does not include each declared cluster")
+    selector = json.dumps("|".join(map(re.escape, expected)))
+    query = "max by (cluster,namespace) (kube_namespace_created{cluster=~" + selector + "})"
+    results = metrics_factory(config, expected[0]).instant(query, at.timestamp())
+    by_cluster = {cluster: set() for cluster in expected}
+    for row in results:
+        by_cluster[row["metric"]["cluster"]].add(row["metric"]["namespace"])
+    sets = []
+    for cluster, namespaces in by_cluster.items():
+        live = leftovers.hosted_ids(namespaces)
+        unknown = {n for n in namespaces if n.startswith("cluster-") and not leftovers.CLUSTER_NAMESPACE.fullmatch(n)}
+        complete = "kube-system" in namespaces and not unknown
+        sets.append({"cluster": cluster, "namespaces": len(namespaces), "complete": complete, "hosted": sorted(live)})
+    incomplete.extend(f"{s['cluster']}: namespace inventory lacks a baseline or has unmapped cluster namespaces"
+                      for s in sets if not s["complete"])
+    return sets
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

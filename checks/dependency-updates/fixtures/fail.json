@@ -1,0 +1,11 @@
+{
+  "check": "dependency-updates",
+  "target": "example/project",
+  "collected_at": "2026-02-02T03:00:00Z",
+  "branch": "main",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "manifests": [{"ecosystem": "helm", "path": "Chart.yaml"}],
+  "configured_updaters": [],
+  "open_updates": [],
+  "expected": {"updater_bots": ["example-bot"], "max_weekdays": 2}
+}

@@ -1,0 +1,14 @@
+{
+  "check": "aws-audit-logging",
+  "target": "example",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "regions": [{
+    "region": "us-west-2",
+    "controls": [{
+      "id": "CloudTrail.1", "scope": "account", "enabled": true,
+      "title": "Management logging", "severity": "HIGH",
+      "findings": [{"resource": "example-resource", "status": "FAILED", "updated_at": "2026-01-02T03:04:00.110Z"}]
+    }]
+  }],
+  "expected": {"exceptions": [], "provenance": {"local": true, "file": "exceptions.yaml"}}
+}

@@ -1,0 +1,34 @@
+id: privileged-role-assumptions
+title: Privileged role sessions
+kind: event
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-JIT
+  why: Compares callers and durations of observed privileged role sessions against reviewed paths and limits.
+description: Reads successful assumptions of reviewed or administrator-equivalent roles in
+  enabled regions over the UTC day and compares them with the approved callers and session limits.
+limits:
+- Uses the current role and direct identity policy inventory. Historical policy changes, effective
+  permissions and roles deleted before collection require separate evidence.
+- Searches CloudTrail management event history by target role ARN. Truncated lookups leave
+  coverage incomplete and retain verified observations.
+- Federation events can omit session expiration. These events are still evaluated for caller
+  approval and their duration coverage is reported as incomplete.
+- Caller matching uses the recorded ARN or a type, origin and principal identity assembled
+  from the CloudTrail event. Findings group sessions with the same role and caller. The searched
+  regions, role ARNs, broad grants and individual events remain visible in the evidence.
+- Single-wildcard caller patterns stay within colon and slash delimiters.
+rules:
+  assumptions.unapproved-caller:
+    kind: violation
+    title: A privileged role was assumed by an unapproved caller
+    fix: Use the reviewed just-in-time or deployment path for this role.
+  assumptions.session-too-long:
+    kind: violation
+    title: A privileged session exceeds its allowed duration
+    fix: Reduce the session duration to the environment and approved role limits.
+  assumptions.incomplete:
+    kind: incomplete
+    title: Privileged session evidence was partly available
+    fix: Verify the CloudTrail lookup and issued session duration before using the report as complete evidence.

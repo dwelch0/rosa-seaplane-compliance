@@ -1,59 +1,32 @@
 id: merges-approved
-title: Approval and checks on merged PRs
+title: Branch changes and independent merge review
 kind: event
 targets: repos
 frequency: daily
 requirements:
 - id: KSI-CMT-VTD
-  why: Verifies that required validation ran on the changes actually merged.
+  why: Verifies independent review and required CI results for merges into the assessed branch.
 - id: KSI-CMT-LMC
-  why: Records the approvals and status checks associated with each merge.
-description: For each PR merged to the default branch on the selected UTC day, checks independent approval
-  and required statuses on its final commit. Self-merges and unsuccessful required checks are reported.
+  why: Audits the branch's first-parent commits and identifies changes with no matching merged pull request.
+description: Walks the assessed branch and compares each change with its pull request, independent approval and CI evidence at merge time.
 limits:
-- Direct pushes are outside the PR history. Administrator bypass requires the organization audit log to distinguish
-  it from a regular merge.
-- Backfills use current branch settings and labels. Prow approval requires both approval labels and an unretracted
-  non-author command before merge. Label history is unavailable.
-- The automation exemption requires an allowlisted author, a dedicated Tide gate, approval labels, a merge
-  by the merge bot, and signed commits from that author. Evidence records exemption use and its approval status.
-- Collection stops with an error beyond 20 pages of 50 merged PRs. A day with no merges can pass.
-- Per PR, the collector reads up to 100 comments, 50 reviews and 50 labels. Truncated approval history can
-  hide an approver. The automation exemption covers up to 100 commits.
-- Only currently required statuses count. Pending, skipped and neutral results do not establish success. A
-  later result cannot prove a check blocked the merge. Missing gate configuration is assessed separately.
-- Status reads cover 100 contexts plus four additional pages of 100 by default. Truncation or a required check
-  hidden by token permissions leaves coverage incomplete.
+- The first-parent walk stops at a pull request with a recorded merge time before the UTC window. Direct commits use committer dates because their push times are unavailable. Backward dates and dates after the window produce incomplete findings. A branch rewrite can hide removed history, and a rebase merge can leave commits without an exact pull request association.
+- The check uses current required contexts and reviewer permissions. GitHub approvals and CI statuses must apply to the pull request head revision. Approval records depend on the review and comment history GitHub still exposes.
+- Prow evidence requires both labels from the configured labeler and a human LGTM from someone other than the author. Truncated history or unreadable CI status evidence produces an incomplete finding.
 rules:
+  merge-review.direct-push:
+    kind: violation
+    title: A branch commit has no matching merged pull request
+    fix: Investigate the direct change and route future changes through reviewed pull requests.
   merge-review.no-approval:
     kind: violation
-    title: Merged without a non-author approval
-    fix: 'Require approval from someone other than the author before merge, and make the merge gate mandatory
-      so it cannot be skipped. For a bot-authored change, either have a person approve it, or meet every
-      condition of the documented automation exemption (checks/merges-approved/automation.yaml): the message
-      names the conditions that were not met.'
-  merge-review.self-merge:
-    kind: violation
-    title: Merged by its own author, bypassing the merge gate
-    fix: Do not merge your own pull request by hand. Let the merge bot merge it once it has an independent
-      approval, and restrict manual merges so the gate cannot be skipped.
+    title: A merge lacks independent approval
+    fix: Require an eligible reviewer to approve the pull request before merging.
   merge-review.required-check-not-passing:
     kind: violation
-    title: Merged with a required status check not passing
-    fix: 'A check the branch protection requires was not successful on the PR''s last commit: failure,
-      still pending, missing (it never reported), or neutral/skipped. Only a success counts: GitHub itself
-      lets neutral and skipped satisfy a required check, but then the check asserted nothing. Find out
-      why the check failed or did not run, and stop merges that skip it by enforcing the protection for
-      administrators and restricting who may merge. The required list is today''s configuration, which
-      may differ from the one in force at the time of the merge: a ''missing'' result on older PRs may
-      only mean the check did not exist or was not yet required when they merged, so compare the merge
-      date with when the requirement was added. ''Missing'' on a recent PR, or on every required check
-      at once, means it was merged before CI reported.'
-  merge-review.checks-incomplete:
+    title: A required check did not succeed before a merge
+    fix: Require the successful result for the assessed revision before merging.
+  merge-review.incomplete:
     kind: incomplete
-    title: The status checks on a merged PR could not all be read
-    fix: 'Either the PR''s last commit has more status contexts than the collector reads (raise RSC_CONTEXT_PAGES_MAX
-      and re-run), or the repository''s check runs cannot be read with this token, so a required check
-      that is not a commit status cannot be seen (a private repository and a fine-grained token: use a
-      token or app that can read check runs). Either way the PR cannot be judged, which is never read
-      as a pass.'
+    title: Part of the merge evidence was unavailable
+    fix: Verify read access to history and statuses and investigate any collection limit.

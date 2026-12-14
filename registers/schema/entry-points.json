@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Approved public entry points",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Logical name. Omit for all accounts."
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$",
+            "description": "Omit for all regions."
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "match", "authentication", "rate-limit", "waf", "tls-policy", "default-endpoint"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "match": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": {
+              "enum": [
+                "apigateway-rest",
+                "apigateway-http",
+                "alb",
+                "nlb",
+                "cloudfront",
+                "apigateway-domain"
+              ]
+            },
+            "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "tags": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "additionalProperties": {"type": "string", "minLength": 1, "pattern": "\\S"}
+            }
+          },
+          "oneOf": [{"required": ["name"]}, {"required": ["tags"]}]
+        },
+        "authentication": {"enum": ["aws-iam", "oidc", "none"]},
+        "rate-limit": {"enum": ["required", "exempt"]},
+        "waf": {"enum": ["required", "optional"]},
+        "tls-policy": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "transport": {"enum": ["terminate", "passthrough"]},
+        "default-endpoint": {"enum": ["allowed", "forbidden"]},
+        "starts": {"type": "string", "format": "date"},
+        "expires": {"type": "string", "format": "date"},
+        "telemetry-writers": {
+          "type": "object",
+          "propertyNames": {"pattern": "^/[^\\s]*$"},
+          "additionalProperties": {
+            "type": "array",
+            "items": {"type": "string", "pattern": "^arn:[a-z0-9-]+:iam::[0-9]{12}:role/[^*?\\s]+$"},
+            "uniqueItems": true
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"match": {"properties": {"type": {"const": "nlb"}}}}},
+          "else": {"not": {"required": ["transport"]}}
+        },
+        {
+          "if": {"properties": {"match": {"properties": {"type": {"enum": ["apigateway-rest", "apigateway-http"]}}}}},
+          "else": {"not": {"required": ["telemetry-writers"]}}
+        },
+        {
+          "if": {"properties": {"match": {"properties": {"type": {"enum": ["apigateway-domain", "cloudfront"]}}}}},
+          "then": {"properties": {"match": {"not": {"required": ["tags"]}}}}
+        }
+      ]
+    }
+  }
+}

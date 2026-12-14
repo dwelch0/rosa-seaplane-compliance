@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Read daily sessions for reviewed and administrator-equivalent roles."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import sts_activity
+from collectors.aws.client import Aws
+from collectors.aws.iam_policy import authorization_facts, broad_grant
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import envelope, run
+from lib.day_window import configured_window, parse_time
+from tool import environment
+
+
+def collect(target):
+    config = environment.load()
+    window = configured_window(os.environ["RSC_DATE"])
+    aws = Aws(os.environ["AWS_PROFILE"])
+    baseline = read_register(Gh(), config["records"], "privileged-access", environment=config["name"], account=target)
+    approvals = [{"role": row["role"], "region": row["region"], "callers": row["callers"],
+                  "session_limit_seconds": row["session-limit-seconds"]}
+                 for row in baseline["entries"] if row["kind"] == "role"]
+    approved_roles = {row["role"] for row in approvals}
+    policies, principals, _ = authorization_facts(aws, roles_only=True)
+    roles = {role["name"]: {"arn": role["arn"], "policy_ids": role["policy_ids"]} for role in principals
+             if role["name"] in approved_roles or broad_grant(role, policies)}
+    regions = sts_activity.enabled_regions(aws, config["regions"])
+    assumptions, incomplete = sts_activity.collect(
+        aws, regions, {role["arn"]: name for name, role in roles.items()},
+        parse_time(window["start"]), parse_time(window["end"]))
+    expected = {"approved": approvals, "threshold_seconds": config["thresholds"]["privileged-session-seconds"],
+                "provenance": baseline["provenance"]}
+    policy_ids = {key for role in roles.values() for key in role["policy_ids"]}
+    return envelope(target, regions=regions, roles=roles, policies={key: policies[key] for key in sorted(policy_ids)},
+                    assumptions=assumptions, expected=expected, incomplete=incomplete)
+
+
+if __name__ == "__main__":
+    run(collect)

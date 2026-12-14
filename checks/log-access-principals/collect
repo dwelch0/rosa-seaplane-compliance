@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Read IAM permission facts for exact, declared audit log groups."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.iam_policy import authorization_facts
+from collectors.aws.log_access import groups_in_region, log_permission_facts
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import envelope, run
+from tool import environment
+
+
+def collect(target):
+    config = environment.load()
+    declared = config["audit-log-groups"].get(target, {})
+    if not declared:
+        return envelope(target, groups=[], principals=[], excluded_service_linked_roles=0,
+                        expected={"readers": [], "provenance": None})
+
+    aws = Aws(os.environ["AWS_PROFILE"])
+    identity = aws.call("sts", "get-caller-identity")
+    policies, principals, _ = authorization_facts(aws, project=log_permission_facts, include_identity=True)
+    in_scope = [row for row in principals if not (row["type"] == "role" and row["path"].startswith("/aws-service-role/"))]
+    referenced = {key for row in in_scope for key in [*row["policy_ids"], row["boundary_id"]] if key}
+    policies = {name: policies[name] for name in sorted(referenced) if policies[name]}
+    groups = [group for region, names in sorted(declared.items())
+              for group in groups_in_region(aws, region, identity["Arn"].split(":")[1],
+                                            identity["Account"], names, policies)]
+    register = read_register(Gh(), config["records"], "privileged-access", environment=config["name"], account=target)
+    readers = [{"principal": row["principal"], "region": row["region"], "groups": row["log-groups"]}
+               for row in register["entries"] if row["kind"] == "log-reader"]
+    return envelope(target, groups=groups,
+                    principals=[{"principal": f"iam:{row['type']}/{row['name']}",
+                                 "policies": row["policy_ids"], "boundary": row["boundary_id"]}
+                                for row in in_scope],
+                    excluded_service_linked_roles=len(principals) - len(in_scope),
+                    expected={"readers": readers, "provenance": register["provenance"]})
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)

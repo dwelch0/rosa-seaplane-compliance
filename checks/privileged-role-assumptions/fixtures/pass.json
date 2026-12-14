@@ -1,0 +1,22 @@
+{
+  "check": "privileged-role-assumptions",
+  "target": "example",
+  "collected_at": "2026-10-02T04:05:06Z",
+  "covers_date": "2026-10-01",
+  "regions": ["eu-west-1"],
+  "roles": {"reviewed": {"arn":"example-role", "policy_ids":["policy"]}},
+  "policies": {"policy": [{"effect":"Allow", "actions":["*"], "action_count":1, "not_action":false, "resources":["*"], "not_resource":false, "conditional":false}]},
+
+  "assumptions": [
+    {
+      "role":"reviewed", "caller":"identity/team/automation", "caller_type":"AssumedRole",
+      "source_identity":null, "duration_seconds":3600, "time":"2026-10-01T04:05:06Z",
+      "region":"eu-west-1", "event_id":"event-1"
+    }
+  ],
+  "expected":{
+    "approved":[{"role":"reviewed", "region":null, "callers":["identity/team/*"], "session_limit_seconds":3600}],
+    "threshold_seconds":3600, "provenance":{"local":true, "file":"privileged-access.yaml"}
+  },
+  "incomplete":[]
+}

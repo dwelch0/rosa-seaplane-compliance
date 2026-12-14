@@ -1,0 +1,35 @@
+id: secret-rotation-records
+title: Secret rotation schedules and records
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-SVC-ASM
+  why: Verifies that secrets have an automatic schedule or a reviewed rotation record and identifies stale or mismatched external evidence.
+description: Inventories secret rotation settings and checks external records against the current version and recorded deadline.
+limits:
+- Covers active secrets in all enabled regions. Replicas are counted and assessed through their primary secret.
+- Automatic rotation settings establish schedule configuration. Rotation execution, deleted secrets, key rotation and certificate expiry require separate evidence.
+- External records cite the ticket or record that documents the rotation. They must name the current version, record a rotation time within one day of that version's creation time and carry a deadline that has not passed. Secret payloads remain outside collection.
+- The register reader selects active exceptions for the evidence date before the policy checks scope.
+rules:
+  rotation.unregistered:
+    kind: violation
+    title: A secret without automatic rotation lacks an active record
+    fix: Enable automatic rotation or create a reviewed external rotation record.
+  rotation.schedule-expected:
+    kind: violation
+    title: A secret lacks its required automatic rotation schedule
+    fix: Enable the configured rotation schedule.
+  rotation.external-overdue:
+    kind: violation
+    title: An external rotation deadline has passed
+    fix: Rotate the secret and update its reviewed rotation record.
+  rotation.external-version-mismatch:
+    kind: violation
+    title: The current version differs from the external rotation record
+    fix: Confirm which version was rotated and update the reviewed record.
+  rotation.external-date-mismatch:
+    kind: violation
+    title: The external rotation time disagrees with the current version
+    fix: Confirm the rotation date in the referenced ticket and the version history, then correct the reviewed record.

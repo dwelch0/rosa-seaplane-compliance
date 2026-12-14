@@ -1,0 +1,31 @@
+id: workload-redundancy
+title: Platform workload redundancy
+kind: state
+targets: clusters
+frequency: daily
+requirements:
+- id: KSI-CNA-OFA
+  why: Corroborates platform workload redundancy through available replicas, disruption budget health and node distribution across availability zones.
+description: Observes workload replica counts, disruption budget health and node zones in declared platform clusters.
+limits:
+- The check covers Deployments, StatefulSets and disruption budgets outside namespaces named cluster-<UUID> or cluster-<UUID>-<name>. The count of excluded objects uses this deployment naming convention.
+- Hosted control plane and etcd redundancy require direct cluster evidence. Node zone spread describes cluster capacity. It does not show workload placement or resilience to a zone failure.
+- The check evaluates existing disruption budgets. It does not assert that every workload has one.
+- Metrics through the telemetry gateway provide corroboration. A single snapshot without an expected inventory cannot detect objects or metric families missing from every comparison, or establish that a node was ready during a disruption.
+rules:
+  redundancy.single-replica:
+    kind: violation
+    title: A platform workload has fewer than two available replicas
+    fix: Investigate replica availability and address intentional singletons through the reviewed exceptions register.
+  redundancy.pdb-unhealthy:
+    kind: violation
+    title: A disruption budget has fewer healthy pods than desired
+    fix: Investigate unavailable pods and restore the budget's required healthy count.
+  redundancy.single-zone:
+    kind: violation
+    title: The cluster's observed nodes occupy fewer than two availability zones
+    fix: Verify that cluster capacity can be provisioned across multiple availability zones.
+  redundancy.incomplete:
+    kind: incomplete
+    title: Workload or node coverage is incomplete
+    fix: Verify metric delivery, matching replica and budget measurements, and node zone discovery.

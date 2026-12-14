@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Read deployed telemetry ingestion routes and reviewed writer assignments."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.telemetry import read_gateway
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register
+from collectors.runtime import CollectionError, envelope, run
+from tool import environment
+
+
+def collect(target):
+    config = environment.load()
+    definition = environment.gateway(config, target)
+    if not definition.get("telemetry-write-routes"):
+        raise CollectionError("target gateway has no declared telemetry write routes")
+    aws = Aws(os.environ["AWS_PROFILE"])
+    register = read_register(Gh(), config["records"], "entry-points", environment=config["name"],
+                             account=definition["account"], region=definition["region"])
+    identity = aws.call("sts", "get-caller-identity")
+    return envelope(target, gateways=[read_gateway(aws, definition, register["entries"], identity)],
+                    expected={"provenance": register["provenance"]})
+
+
+if __name__ == "__main__":
+    run(collect)

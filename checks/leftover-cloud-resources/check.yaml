@@ -1,0 +1,46 @@
+id: leftover-cloud-resources
+title: Leftover cloud resources
+description: Detects unused resources and references to provider resources or hosted clusters that have disappeared.
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+  - id: KSI-SVC-PRR
+    why: Detects unused resources and dangling references that can remain after infrastructure changes.
+  - id: KSI-SVC-RUD
+    why: Detects in-boundary resources carrying a tag for a hosted cluster absent from namespace inventory.
+limits:
+  - The volume and address grace period uses resource age, without measuring how long it has been unattached. CloudTrail event history covers only recent allocations or transfers. Missing age leaves that address incomplete.
+  - A security group without a network interface can still be referenced by a security rule. Zero registered targets can also occur during provisioning. Review findings before removing resources.
+  - DNS covers Route 53 alias records targeting AWS load balancer or CloudFront names. An inventory match can be cross-account within the declared scope. Evidence of a missing target requires a provider-zone NXDOMAIN response. Other unresolved aliases, including possible external or DNS shard targets, are incomplete. Negative DNS evidence uses the runner resolver and dig and describes the observation time.
+  - Cluster attribution covers visible tags in assessed accounts and exact hosted-cluster UUIDs derived from declared management and hosted-plane namespaces. Noncanonical infrastructure IDs require a separate mapping. Declared platform cluster tags and other alias types are counted outside the decision scope.
+  - This is a point-in-time inventory. It cannot verify teardown timing, resources in undeclared accounts, or resources without ownership tags.
+rules:
+  leftover.unattached-volume:
+    kind: violation
+    title: An unattached volume is past the grace period
+    fix: Confirm the owner and remove the volume or record the approved retention exception.
+  leftover.unassociated-address:
+    kind: violation
+    title: An unassociated address is past the grace period
+    fix: Confirm the owner and release the address if it is no longer needed.
+  leftover.unused-security-group:
+    kind: violation
+    title: A non-default security group has no network interface
+    fix: Confirm active references and remove the security group if it is no longer needed.
+  leftover.idle-load-balancer:
+    kind: violation
+    title: A load balancer has no registered targets
+    fix: Confirm the expected targets or remove the unused load balancer.
+  leftover.dangling-dns:
+    kind: violation
+    title: A DNS alias points to a missing provider endpoint
+    fix: Confirm that the target is retired and remove or update the alias.
+  leftover.cluster-residue:
+    kind: violation
+    title: A resource is tagged for a hosted cluster absent from namespace inventory
+    fix: Confirm the ownership and cleanup history, then remove the residue or correct stale tags.
+  leftover.incomplete:
+    kind: incomplete
+    title: A resource or its ownership could not be fully evaluated
+    fix: Restore authoritative inventory, allocation history or ownership mapping for the reported item.

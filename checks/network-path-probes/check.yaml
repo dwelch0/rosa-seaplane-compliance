@@ -1,0 +1,29 @@
+id: network-path-probes
+title: Measured platform network paths
+description: Compares measured TCP connectivity with declared allowed and denied paths.
+kind: event
+targets: clusters
+account-from: metrics
+frequency: daily
+requirements:
+  - id: KSI-CNA-RNT
+    why: Corroborates that connectivity from tested source namespaces matches the declared routes.
+  - id: KSI-CNA-ULN
+    why: Detects unexpected connectivity on tested denied paths and verifies contemporaneous allowed controls.
+limits:
+  - Uses the approved path matrix and raw probe samples for the UTC day. Probe absence, collection gaps and missing controls leave evidence incomplete.
+  - Evaluates TCP connections from dedicated prober workloads. Application identities, application-layer authorization and hosted network paths require separate evidence.
+  - Destination health requires a successful probe to the same service and port during the same minute. Failed allowed probes without that signal leave evidence incomplete.
+rules:
+  probes.denied-path-open:
+    kind: violation
+    title: A declared denied network path accepted a connection
+    fix: Investigate the observed connectivity and enforce the intended restriction.
+  probes.allowed-path-failing:
+    kind: violation
+    title: A declared allowed path failed while its destination was reachable
+    fix: Investigate the path from the affected source namespace.
+  probes.stale:
+    kind: incomplete
+    title: Network path probe evidence is incomplete
+    fix: Verify the reviewed probe paths, matching labels, sampling continuity and destination controls.

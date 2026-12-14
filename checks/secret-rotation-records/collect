@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Read secret inventory and externally managed version metadata."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.boundary import region_status
+from collectors.aws.client import Aws
+from collectors.aws.secret_versions import current_secret_version
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register, region_matches
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import utc_iso
+from tool import environment
+
+
+def rotation_record(entry):
+    method = entry["method"]
+    record = {key: entry[key] for key in ("id", "name", "region", "method")}
+    if method == "external":
+        record.update(rotated_at=utc_iso(entry["rotated-at"]), next_due=utc_iso(entry["next-due"]),
+                      version_id=entry["version-id"], reference=entry["reference"])
+    return record
+
+
+def normalize(aws, region, row, external):
+    name = row["Name"]
+    version = {"id": None, "created_at": None}
+    if any(name == expected and region_matches(scope, region) for scope, expected in external):
+        version = current_secret_version(aws, region, name)
+    return {"region": region, "name": name, "rotation_enabled": row.get("RotationEnabled", False),
+            "current_version_id": version["id"], "current_version_created_at": version["created_at"]}
+
+
+def inventory(aws, regions, external):
+    primaries, replicas = {}, []
+    for region in regions:
+        for row in aws.list("secretsmanager", "list-secrets", "SecretList", region=region):
+            location = row.get("PrimaryRegion") or region
+            name = row["Name"]
+            key = (location, name)
+            if location != region:
+                replicas.append(key)
+                continue
+            if key in primaries:
+                raise CollectionError(f"duplicate secret {name} in {region}")
+            primaries[key] = row
+    if set(replicas) - primaries.keys():
+        raise CollectionError("a replicated secret is missing from its primary-region inventory")
+    return [normalize(aws, region, row, external) for (region, _), row in primaries.items()], len(replicas)
+
+
+def collect(target, aws=None, gh=None, config=None):
+    config = environment.load() if config is None else config
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    gh = Gh() if gh is None else gh
+    if not config["regions"]:
+        raise CollectionError("no home region is declared for region discovery")
+    home = config["regions"][0]
+    regions = [row["name"] for row in region_status(aws, home) if row["opt_in"] != "not-opted-in"]
+    if not regions:
+        raise CollectionError("no enabled regions returned by region discovery")
+    register = read_register(gh, config["records"], "secret-rotation", environment=config["name"], account=target)
+    records = [rotation_record(row) for row in register["entries"]]
+    external = {(row["region"], row["name"]) for row in records if row["method"] == "external"}
+    secrets, replicas = inventory(aws, regions, external)
+    return envelope(target, regions=regions, secrets=secrets, replicas_skipped=replicas,
+                    expected={"records": records, "provenance": register["provenance"]})
+
+
+if __name__ == "__main__":
+    run(collect)

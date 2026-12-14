@@ -1,0 +1,40 @@
+{
+  "check": "api-audit-trail",
+  "target": "example/us-east-1/demo/prod",
+  "collected_at": "2026-10-02T03:00:00Z",
+  "covers_date": "2026-10-01",
+  "gateway": {
+    "records": 2,
+    "forwarded": 1,
+    "gateway_only": 1,
+    "unclassified": 0
+  },
+  "application": {
+    "records": 0,
+    "unclassified": 0,
+    "complete": true,
+    "start": "2026-09-30T23:58:00Z",
+    "end": "2026-10-02T00:02:00Z"
+  },
+  "requests": {
+    "example-gateway-id": {
+      "gateway": [
+        {
+          "time": "2026-10-01T00:00:00.001Z",
+          "method": "DELETE",
+          "caller": "synthetic-caller"
+        }
+      ],
+      "application": []
+    }
+  },
+  "incomplete": [],
+  "expected": {
+    "correlation_seconds": 120,
+    "labels": {
+      "cluster_name": "fixture",
+      "namespace": "api",
+      "container": "api"
+    }
+  }
+}

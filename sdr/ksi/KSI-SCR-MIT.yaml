@@ -1,0 +1,16 @@
+id: KSI-SCR-MIT
+owner: platform-team
+reviewed: false
+measures: >-
+  The running image check reviews the observed registry sources and whether the workload declares an
+  immutable digest.
+automation: >-
+  Each daily run uses platform cluster pod and container metrics, approved registry configuration
+  and scoped image exceptions.
+validation: >-
+  Tests exercise registry approval, missing telemetry and digest pinning. An integration run
+  collected declared references and runtime image identities for the checked clusters.
+gaps:
+- An immutable reference is a supply-chain input.
+- Image signatures, signed provenance, complete vulnerability scans and dependency vulnerability
+  alerts require additional evidence.

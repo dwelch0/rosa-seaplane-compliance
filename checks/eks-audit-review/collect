@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Read EKS audit logs and the declared automation and exception scopes."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.eks_audit import observations
+from collectors.github.commits import Gh
+from collectors.github.registers import read_registers
+from collectors.runtime import CollectionError, envelope, run
+from lib.day_window import day_for
+from tool import environment
+
+
+def expected_activity(config, cluster):
+    automation, exceptions = "cluster-automation", "exceptions"
+    registers = read_registers(Gh(), config["records"], (automation, exceptions), environment=config["name"],
+                               account=cluster["account"], region=cluster["region"])
+    return {
+        "automation": [
+            {"id": entry["id"], "actor": entry["actor"], "class": entry["class"],
+             "node_authenticated": entry["node-authenticated"], "may_change_rbac": entry["may-change-rbac"]}
+            for entry in registers[automation]["entries"]
+        ],
+        "exceptions": [
+            {"id": entry["id"], "subject": entry["subject"], "starts": entry.get("starts"), "expires": entry["expires"]}
+            for entry in registers[exceptions]["entries"] if entry["kind"] == "cluster-activity"
+        ],
+        "provenance": {name: register["provenance"] for name, register in registers.items()},
+    }
+
+
+def collect(target):
+    config = environment.load()
+    account, region = os.environ["RSC_ACCOUNT"], os.environ["RSC_REGION"]
+    cluster = next((entry for entry in config["clusters"] if entry["name"] == target
+                    and entry["account"] == account and entry["region"] == region), None)
+    if cluster is None:
+        raise CollectionError("cluster target does not match the declared account and region")
+    window = day_for(os.environ["RSC_DATE"])
+    expected = expected_activity(config, cluster)
+    aws = Aws(os.environ["AWS_PROFILE"])
+    return envelope(target, cluster={"name": target, "account": account, "region": region}, expected=expected,
+                    **observations(aws, cluster, window))
+
+
+if __name__ == "__main__":
+    run(collect)

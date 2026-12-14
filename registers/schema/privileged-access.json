@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Approved privileged roles, cluster administrators and audit log readers",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Logical name. Omit for all accounts."
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$",
+            "description": "Omit for all regions."
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "kind", "role", "trusted-principals", "callers", "session-limit-seconds"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+            "kind": {"const": "role"},
+            "role": {"type": "string", "pattern": "^[A-Za-z0-9+=,.@_-]{1,64}$"},
+            "trusted-principals": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "uniqueItems": true
+            },
+            "callers": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "uniqueItems": true
+            },
+            "session-limit-seconds": {"type": "integer", "minimum": 1},
+            "starts": {"type": "string", "format": "date"},
+            "expires": {"type": "string", "format": "date"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "kind", "cluster", "principal"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+            "kind": {"const": "cluster-admin"},
+            "cluster": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "principal": {"type": "string", "minLength": 1, "pattern": "\\S"},
+            "starts": {"type": "string", "format": "date"},
+            "expires": {"type": "string", "format": "date"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "kind", "principal", "log-groups"],
+          "properties": {
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+            "kind": {"const": "log-reader"},
+            "principal": {
+              "type": "string",
+              "pattern": "^iam:(role|user|group)/[A-Za-z0-9+=,.@_-]+$",
+              "description": "Exact normalized IAM principal in the scoped account."
+            },
+            "log-groups": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[A-Za-z0-9./_#-]{1,512}$"},
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "starts": {"type": "string", "format": "date"},
+            "expires": {"type": "string", "format": "date"}
+          }
+        }
+      ]
+    }
+  }
+}

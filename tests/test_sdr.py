@@ -7,6 +7,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tool import checks, fedramp, history, leaks, render, sdr
 
@@ -28,13 +30,23 @@ class SDRTests(unittest.TestCase):
         (folder / "results.json").write_text(json.dumps(self.run))
 
     def test_schema_coverage_counts_and_privacy(self):
+        narratives = {
+            "KSI-CMT-VTD": {"gaps": []},
+            "KSI-CMT-RMV": {"gaps": []},
+            "KSI-CMT-LMC": {"measures": ""},
+            "KSI-IAM-SNU": {"measures": "Fixture credential check.", "gaps": ["Fixture coverage gap."]},
+        }
+        for key, fields in narratives.items():
+            (self.root / f"sdr/ksi/{key}.yaml").write_text(
+                yaml.safe_dump({"id": key, "reviewed": False, **fields})
+            )
         doc, metrics = sdr.build(self.root, history.records(self.root), self.now)
         sdr.validate(doc, self.root)
         ksis = {r["ksiId"]:r for r in doc["keySecurityIndicators"]}
         self.assertEqual(len(ksis),46)
         self.assertEqual(ksis["KSI-CMT-VTD"]["ksiImplementationStatus"], "Implemented")
         self.assertEqual(ksis["KSI-IAM-SNU"]["ksiImplementationStatus"], "Partially Implemented")
-        self.assertEqual(ksis["KSI-CMT-RMV"]["ksiImplementationStatus"], "Not Implemented")
+        self.assertEqual(ksis["KSI-CMT-RMV"]["ksiImplementationStatus"], "Implemented")
         self.assertEqual(ksis["KSI-CMT-LMC"]["ksiImplementation"][0], "Not yet written.")
         self.assertTrue(ksis["KSI-IAM-SNU"]["ksiImplementation"][0].startswith("[Draft] "))
         self.assertTrue(all(r["ksiAssessment"] == [] for r in ksis.values()))
@@ -60,7 +72,6 @@ class SDRTests(unittest.TestCase):
         row = next(r for r in doc["keySecurityIndicators"] if r["ksiId"] == "KSI-CMT-VTD")
         self.assertEqual(row["ksiImplementationStatus"], "Partially Implemented")
         p = self.root / "checks/no-long-term-keys/check.yaml"
-        import yaml
         check = yaml.safe_load(p.read_text())
         check["requirements"].append({"id":rule,"why":"Fixture mapping."})
         p.write_text(yaml.safe_dump(check))
